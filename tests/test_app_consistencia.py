@@ -14,7 +14,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from src import cotacao, deck, decks_salvos, imagem, magic, pokemon
+from src import cotacao, deck, decks_salvos, imagem, magic, ocr, pokemon
 
 MODULOS = {
     "cotacao": cotacao,
@@ -22,6 +22,7 @@ MODULOS = {
     "decks_salvos": decks_salvos,
     "imagem": imagem,
     "magic": magic,
+    "ocr": ocr,
     "pokemon": pokemon,
 }
 

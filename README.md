@@ -1,9 +1,9 @@
 # CardScan TCG
 
 Identificador de cartas de **Pokémon** e **Magic: The Gathering**: busque pelo
-nome (e, nas próximas versões, pela foto) e veja edição, raridade, imagem
-oficial e preço de mercado em **reais (R$)**, convertido pela cotação do dia
-(Frankfurter), com o valor em US$ como referência.
+nome ou **fotografe a carta com a câmera do celular** e veja edição, raridade,
+imagem oficial e preço de mercado em **reais (R$)**, convertido pela cotação
+do dia (Frankfurter), com o valor em US$ como referência.
 
 ## 🚀 Demonstração ao vivo
 
@@ -11,6 +11,14 @@ oficial e preço de mercado em **reais (R$)**, convertido pela cotação do dia
 
 Busque uma carta de Magic ou Pokémon, veja o preço em reais e monte e salve
 seus decks — direto do navegador, inclusive no celular.
+
+## Identificar pela câmera
+
+Na aba de busca, abra **“Identificar pela câmera”** e fotografe a carta (ou
+envie uma foto). O app lê o nome com OCR (Tesseract), preenche o campo de
+busca e mostra o texto lido — é só conferir, corrigir se precisar e buscar.
+Funciona melhor com boa luz, carta reta e ocupando a maior parte da foto;
+se a leitura falhar, o campo manual continua ali.
 
 ## Meus decks
 
@@ -38,7 +46,8 @@ indisponível, sem inventar valor.
 
 - [x] Estrutura do projeto e modelo `Carta`
 - [x] V1 — Busca por nome nos dois jogos + tela Streamlit
-- [ ] V2 — Foto da carta com OCR (nome e número da coleção)
+- [x] V2 — Foto da carta com OCR do nome (câmera do celular ou upload, campo editável)
+- [ ] V2.1 — OCR também do número da coleção
 - [ ] V3 — OpenCV: detectar e endireitar a carta na foto
 - [ ] V4 — Coleção pessoal em SQL com valor total
 - [x] V5 (parcial) — Aba de decks: importar lista, curva de mana, cores/tipos e preço total
@@ -65,7 +74,7 @@ Testes (lógica pura, sem rede): `python -m pytest tests/`
 
 ## Tecnologias
 
-Python · Streamlit · Requests · (em breve) OpenCV, OCR, SQLite, FastAPI
+Python · Streamlit · Requests · Pillow · Tesseract OCR · (em breve) OpenCV, SQLite, FastAPI
 
 ## Sobre
 

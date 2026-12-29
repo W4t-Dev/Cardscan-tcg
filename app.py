@@ -2,13 +2,14 @@
 
 Rode com: streamlit run app.py
 """
+import hashlib
 import html
 
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src import cotacao, deck, decks_salvos, imagem, magic, pokemon
+from src import cotacao, deck, decks_salvos, imagem, magic, ocr, pokemon
 
 st.set_page_config(page_title="CardScan TCG", page_icon="🃏", layout="wide")
 
@@ -296,8 +297,60 @@ def clicar_exemplo(exemplo: str):
     st.session_state["buscar_agora"] = True
 
 
+def _ler_foto_carta(conteudo):
+    """OCR com fallback: módulo antigo em cache ou falha vira mensagem."""
+    ler = getattr(ocr, "ler_nome", None)
+    if ler is None:
+        return {"disponivel": False, "texto": "", "candidatos": [],
+                "mensagem": "OCR indisponível no momento — digite o nome da carta."}
+    try:
+        return ler(conteudo)
+    except Exception:
+        return {"disponivel": False, "texto": "", "candidatos": [],
+                "mensagem": "Não consegui ler essa foto — digite o nome da carta."}
+
+
 with aba_busca:
     jogo = st.selectbox("Jogo", ["Magic", "Pokémon"], key="jogo_busca")
+
+    # --- Identificar pela câmera/foto (OCR do nome, campo editável) ---
+    with st.expander("📷 Identificar pela câmera"):
+        st.caption(
+            "Fotografe a carta reta, com boa luz e ocupando a tela. "
+            "Eu leio o nome e preencho o campo abaixo — confira e corrija "
+            "antes de buscar, se precisar."
+        )
+        foto_camera = st.camera_input("Fotografar a carta", key="foto_camera")
+        foto_upload = st.file_uploader(
+            "Ou envie uma foto da carta", type=["jpg", "jpeg", "png", "webp"],
+            key="foto_upload",
+        )
+        foto = foto_camera or foto_upload
+        if foto is not None:
+            conteudo_foto = foto.getvalue()
+            marca = hashlib.sha256(conteudo_foto).hexdigest()
+            if st.session_state.get("ocr_marca") != marca:
+                with st.spinner("Lendo o nome da carta na foto..."):
+                    resultado_ocr = _ler_foto_carta(conteudo_foto)
+                st.session_state["ocr_marca"] = marca
+                st.session_state["ocr_resultado"] = resultado_ocr
+                if resultado_ocr.get("candidatos"):
+                    st.session_state["nome_carta"] = resultado_ocr["candidatos"][0]
+            resultado_ocr = st.session_state.get("ocr_resultado") or {}
+            if resultado_ocr.get("candidatos"):
+                st.success(
+                    f"Li “{resultado_ocr['candidatos'][0]}” na foto — "
+                    "confira no campo Nome da carta e toque em Buscar."
+                )
+                outros = resultado_ocr["candidatos"][1:]
+                if outros:
+                    st.caption("Outras leituras possíveis: " + " · ".join(outros))
+            elif resultado_ocr.get("mensagem"):
+                st.warning(resultado_ocr["mensagem"])
+            if resultado_ocr.get("texto"):
+                with st.expander("Texto lido na foto"):
+                    st.caption(resultado_ocr["texto"])
+
     exemplos = ["Sol Ring", "Lightning Bolt", "Counterspell"] if jogo == "Magic" else ["Pikachu", "Charizard", "Gengar"]
     st.caption("Sem ideia do que testar? Toque em um exemplo para buscar direto:")
     with st.container(key="exemplos"):
