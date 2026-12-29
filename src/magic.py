@@ -117,23 +117,23 @@ def _urls_gatherer(dados: dict) -> list[str]:
     return urls
 
 
-def buscar_imagens_gatherer(nome: str) -> list[str]:
-    """URLs Gatherer da carta (última reserva de imagem de Magic).
+def buscar_imagens_gatherer_detalhado(nome: str):
+    """URLs Gatherer + diagnóstico da consulta (para a tela de detalhes).
 
     Consulta a magicthegathering.io pelo nome, preferindo nome exato com
-    imagem. Qualquer falha devolve []: a interface mostra o placeholder.
-    Chamado só quando as URLs da Scryfall e o endpoint de imagem falham,
-    para não gastar uma chamada extra em toda busca.
+    imagem. Devolve (urls, info): info descreve HTTP/erro/quantidade de
+    cartas e a URL montada, para sabermos a causa real se a imagem não
+    aparecer no app publicado.
     """
     try:
         resposta = http.get(
             f"{BASE_ALT}/cards", params={"name": nome, "pageSize": 20}, timeout=15
         )
         if resposta.status_code != 200:
-            return []
+            return [], f"consulta Gatherer: HTTP {resposta.status_code}"
         cartas = resposta.json().get("cards", [])
-    except Exception:
-        return []
+    except Exception as erro:
+        return [], f"consulta Gatherer: erro {type(erro).__name__}: {erro}"[:160]
     alvo = nome.strip().lower()
     ordenadas = sorted(
         cartas,
@@ -146,12 +146,29 @@ def buscar_imagens_gatherer(nome: str) -> list[str]:
         if carta.get("name", "").lower() == alvo:
             urls = _urls_gatherer(carta)
             if urls:
-                return urls
+                return urls, (
+                    f"consulta Gatherer: {len(cartas)} cartas, nome exato "
+                    f"com imagem -> {urls[0]}"
+                )
     for carta in ordenadas:
         urls = _urls_gatherer(carta)
         if urls:
-            return urls
-    return []
+            return urls, (
+                f"consulta Gatherer: {len(cartas)} cartas, sem nome exato "
+                f"com imagem; usando {carta.get('name')!r} -> {urls[0]}"
+            )
+    return [], f"consulta Gatherer: {len(cartas)} cartas, nenhuma com multiverseid/imageUrl"
+
+
+def buscar_imagens_gatherer(nome: str) -> list[str]:
+    """URLs Gatherer da carta (última reserva de imagem de Magic).
+
+    Chamado só quando as URLs da Scryfall e o endpoint de imagem falham,
+    para não gastar uma chamada extra em toda busca. Qualquer falha
+    devolve []: a interface mostra o placeholder.
+    """
+    urls, _ = buscar_imagens_gatherer_detalhado(nome)
+    return urls
 
 
 def _buscar_imagens_alternativas(dados: dict) -> list[str]:

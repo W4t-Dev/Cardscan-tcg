@@ -6,6 +6,7 @@ import html
 
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 
 from src import cotacao, deck, decks_salvos, imagem, magic, pokemon
 
@@ -55,58 +56,126 @@ st.markdown(
 )
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def buscar_carta_cache(jogo: str, nome: str, _versao: int = 3):
+def buscar_carta_cache(jogo: str, nome: str, _versao: int = 4):
     """Busca com cache de 1h — evita repetir chamadas às APIs públicas."""
     modulo = magic if jogo == "Magic" else pokemon
     return modulo.buscar_carta(nome.strip())
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def buscar_varias_cache(jogo: str, nomes: tuple, _versao: int = 3):
+def buscar_varias_cache(jogo: str, nomes: tuple, _versao: int = 4):
     modulo = magic if jogo == "Magic" else pokemon
     return modulo.buscar_varias(list(nomes))
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
-def baixar_imagem_cache(urls: tuple, _versao: int = 3):
-    """Bytes da imagem baixados no servidor (cache de 24h).
+def baixar_imagem_cache(urls: tuple, _versao: int = 4):
+    """Bytes da imagem baixados no servidor (cache de 24h só do sucesso).
 
-    Exibir st.image(bytes) evita depender de hotlink da URL externa no
-    navegador de quem abre o app publicado.
+    Falha levanta ImagemIndisponivel: o st.cache_data não guarda
+    exceções, então um None transitório não fica cacheado por 24h
+    bloqueando novas tentativas depois de um deploy/correção.
     """
-    return imagem.baixar_imagem(list(urls))
+    return imagem.baixar_ou_levantar(list(urls))
+
+
+def _tentar_baixar(urls, tentativas):
+    """Baixa via cache; em falha, acumula o diagnóstico e devolve None."""
+    if not urls:
+        return None
+    try:
+        return baixar_imagem_cache(tuple(urls))
+    except imagem.ImagemIndisponivel as erro:
+        tentativas.extend(getattr(erro, "tentativas", []))
+    except Exception as erro:  # nunca derruba a página por causa da imagem
+        tentativas.append({"url": urls[0], "resultado": f"erro {type(erro).__name__}: {erro}"[:160]})
+    return None
+
+
+def _diagnostico_imagem(coluna, tentativas, notas):
+    """Expander discreto com cada URL tentada e o resultado (p/ print)."""
+    with coluna.expander("Detalhes da imagem"):
+        for nota in notas:
+            st.caption(nota)
+        if tentativas:
+            for t in tentativas:
+                st.caption(f"• {imagem.resumir_url(t['url'])} → {t['resultado']}")
+        else:
+            st.caption("• Nenhuma URL de imagem foi tentada (carta sem candidatas).")
 
 
 def mostrar_imagem_carta(coluna, carta):
-    """Imagem da carta via bytes; placeholder elegante se nada baixar.
+    """Imagem da carta: bytes do servidor, Gatherer no navegador, placeholder.
 
-    Nunca derruba a página: objetos antigos vindos do cache (sem
-    imagem_urls/urls_imagem) e qualquer erro de download viram placeholder,
-    sem traceback para o visitante.
+    Ordem final de tentativas:
+    1. download server-side das candidatas (Scryfall CDN -> endpoint da
+       API -> Gatherer já presente na carta), exibido como bytes;
+    2. consulta Gatherer via magicthegathering.io e download server-side;
+    3. st.image/HTML direto no navegador com a URL Gatherer https (o
+       navegador do usuário pode carregar mesmo se a nuvem não baixa),
+       com placeholder elegante se o navegador também falhar;
+    4. placeholder + expander "Detalhes da imagem" com o diagnóstico.
+    Nunca derruba a página nem mostra traceback ao visitante.
     """
     nome = getattr(carta, "nome", "Carta")
+    tentativas, notas = [], []
+    urls_gatherer = []
     try:
         urls = imagem.urls_da_carta(carta)
-        conteudo = baixar_imagem_cache(tuple(urls)) if urls else None
-        if not conteudo and getattr(carta, "jogo", None) == "magic":
-            # Última reserva: Gatherer/Wizards via magicthegathering.io,
-            # consultado só quando Scryfall (CDN + endpoint) não entregou.
-            urls_gatherer = [
-                u for u in magic.buscar_imagens_gatherer(str(nome)) if u not in urls
-            ]
-            if urls_gatherer:
-                conteudo = baixar_imagem_cache(tuple(urls_gatherer))
+        conteudo = _tentar_baixar(urls, tentativas)
         if conteudo:
             coluna.image(conteudo, caption=nome)
             return
-    except Exception:
-        pass  # cai para o placeholder abaixo
+        if getattr(carta, "jogo", None) == "magic":
+            urls_gatherer, info = magic.buscar_imagens_gatherer_detalhado(str(nome))
+            notas.append(info)
+            novas = [u for u in urls_gatherer if u not in urls]
+            conteudo = _tentar_baixar(novas, tentativas)
+            if conteudo:
+                coluna.image(conteudo, caption=nome)
+                return
+            urls_gatherer = urls_gatherer or [u for u in urls if "gatherer.wizards.com" in u]
+    except Exception as erro:
+        notas.append(f"erro inesperado: {type(erro).__name__}: {erro}"[:160])
+
+    # 3) Direto no navegador (Gatherer https), com fallback visual próprio.
+    url_navegador = imagem.url_gatherer(urls_gatherer)
+    if url_navegador:
+        notas.append(f"tentando no navegador: {imagem.resumir_url(url_navegador)}")
+        nome_html = html.escape(str(nome))
+        url_html = html.escape(url_navegador, quote=True)
+        with coluna:
+            components.html(
+                f"""
+                <div style="font-family:sans-serif;text-align:center">
+                  <img src="{url_html}" alt="{nome_html}"
+                       style="width:100%;border-radius:16px;display:block"
+                       onerror="this.style.display='none';
+                                document.getElementById('ph').style.display='flex'">
+                  <div id="ph" style="display:none;aspect-ratio:63/88;flex-direction:column;
+                       align-items:center;justify-content:center;gap:.6rem;
+                       background:linear-gradient(160deg,#232a45,#141a2e);
+                       border:1px solid #d4af3766;border-radius:16px;padding:1.2rem">
+                    <div style="font-size:2.6rem">🃏</div>
+                    <div style="color:#f6e27a;font-weight:700;font-size:1.15rem">{nome_html}</div>
+                    <div style="color:#b8bdd0;font-size:.85rem">Imagem indisponível no momento</div>
+                  </div>
+                  <div style="color:#b8bdd0;font-size:.85rem;margin-top:.35rem">{nome_html}</div>
+                </div>
+                """,
+                height=520,
+            )
+        _diagnostico_imagem(coluna, tentativas, notas)
+        return
+
+    # 4) Placeholder + diagnóstico.
     coluna.markdown(
         '<div class="carta-placeholder"><div class="icone">🃏</div>'
         f'<div class="nome">{html.escape(str(nome))}</div>'
         '<div class="aviso">Imagem indisponível no momento</div></div>',
         unsafe_allow_html=True,
     )
+    _diagnostico_imagem(coluna, tentativas, notas)
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)

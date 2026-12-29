@@ -5,6 +5,8 @@ navegador de quem abre o app publicado. Baixando os bytes aqui e exibindo com
 ``st.image(bytes)``, a imagem passa pelo próprio servidor do Streamlit e não
 depende de hotlink. Se uma URL candidata falhar, tentamos a próxima.
 """
+from urllib.parse import urlparse
+
 from src import http
 
 # Accept próprio para imagem; o User-Agent identificável vem de src.http.
@@ -61,8 +63,45 @@ def baixar_imagem(urls) -> bytes | None:
     Devolve os bytes da imagem, ou None se nenhuma candidata funcionar —
     nesse caso a interface mostra um placeholder, nunca um ícone quebrado.
     """
+    conteudo, _ = baixar_imagem_detalhado(urls)
+    return conteudo
+
+
+class ImagemIndisponivel(Exception):
+    """Nenhuma URL candidata entregou imagem; carrega o diagnóstico.
+
+    Levantar (em vez de devolver None) é proposital no app: o
+    st.cache_data NÃO guarda exceções, então uma falha transitória não
+    fica cacheada por 24h impedindo novas tentativas após um deploy.
+    """
+
+    def __init__(self, tentativas):
+        super().__init__("Imagem indisponível em todas as URLs candidatas")
+        self.tentativas = tentativas
+
+
+def resumir_url(url: str, limite: int = 110) -> str:
+    """Domínio + caminho (+ query curta) para o diagnóstico na tela."""
+    try:
+        partes = urlparse(url)
+        resumo = partes.netloc + partes.path
+        if partes.query:
+            resumo += "?" + partes.query
+    except Exception:
+        resumo = str(url)
+    return resumo if len(resumo) <= limite else resumo[: limite - 1] + "…"
+
+
+def baixar_imagem_detalhado(urls):
+    """Como baixar_imagem, mas devolve (bytes|None, tentativas).
+
+    Cada tentativa é {"url": ..., "resultado": ...} com status HTTP,
+    content-type, tamanho ou tipo de erro — para o expander de
+    diagnóstico que Igor pode fotografar e nos mandar.
+    """
+    tentativas = []
     if not urls:
-        return None
+        return None, tentativas
     if isinstance(urls, str):
         urls = [urls]
     tentadas = set()
@@ -72,11 +111,44 @@ def baixar_imagem(urls) -> bytes | None:
         tentadas.add(url)
         try:
             resposta = http.get(url, headers=HEADERS_IMAGEM, timeout=TIMEOUT)
-        except Exception:
-            continue  # erro de rede nesta candidata: tenta a próxima
-        if resposta.status_code != 200:
+        except Exception as erro:
+            tentativas.append({
+                "url": url,
+                "resultado": f"erro {type(erro).__name__}: {erro}"[:160],
+            })
             continue
         conteudo = resposta.content or b""
-        if _parece_imagem(conteudo, resposta.headers.get("Content-Type", "")):
-            return conteudo
+        tipo = resposta.headers.get("Content-Type", "?")
+        if resposta.status_code != 200:
+            tentativas.append({
+                "url": url,
+                "resultado": f"HTTP {resposta.status_code} · {tipo} · {len(conteudo)} bytes",
+            })
+            continue
+        if _parece_imagem(conteudo, tipo):
+            tentativas.append({
+                "url": url,
+                "resultado": f"OK · HTTP 200 · {tipo} · {len(conteudo)} bytes",
+            })
+            return conteudo, tentativas
+        tentativas.append({
+            "url": url,
+            "resultado": f"HTTP 200 mas conteúdo inválido · {tipo} · {len(conteudo)} bytes",
+        })
+    return None, tentativas
+
+
+def baixar_ou_levantar(urls) -> bytes:
+    """Bytes da imagem ou ImagemIndisponivel (falha não vai para o cache)."""
+    conteudo, tentativas = baixar_imagem_detalhado(urls)
+    if conteudo:
+        return conteudo
+    raise ImagemIndisponivel(tentativas)
+
+
+def url_gatherer(urls) -> str | None:
+    """Primeira URL Gatherer https da lista (para exibir no navegador)."""
+    for url in urls or []:
+        if url and url.startswith("https://gatherer.wizards.com/"):
+            return url
     return None
