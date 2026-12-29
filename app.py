@@ -56,27 +56,96 @@ st.markdown(
 )
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def buscar_carta_cache(jogo: str, nome: str, _versao: int = 4):
+def buscar_carta_cache(jogo: str, nome: str, _versao: int = 5):
     """Busca com cache de 1h — evita repetir chamadas às APIs públicas."""
     modulo = magic if jogo == "Magic" else pokemon
     return modulo.buscar_carta(nome.strip())
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def buscar_varias_cache(jogo: str, nomes: tuple, _versao: int = 4):
+def buscar_varias_cache(jogo: str, nomes: tuple, _versao: int = 5):
     modulo = magic if jogo == "Magic" else pokemon
     return modulo.buscar_varias(list(nomes))
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
-def baixar_imagem_cache(urls: tuple, _versao: int = 4):
+def baixar_imagem_cache(urls: tuple, _versao: int = 5):
     """Bytes da imagem baixados no servidor (cache de 24h só do sucesso).
 
     Falha levanta ImagemIndisponivel: o st.cache_data não guarda
     exceções, então um None transitório não fica cacheado por 24h
     bloqueando novas tentativas depois de um deploy/correção.
     """
-    return imagem.baixar_ou_levantar(list(urls))
+    baixar = getattr(imagem, "baixar_ou_levantar", None)
+    if baixar is not None:
+        return baixar(list(urls))
+    # Módulo src.imagem antigo em cache no Streamlit Cloud: usa a API velha.
+    conteudo = imagem.baixar_imagem(list(urls))
+    if conteudo:
+        return conteudo
+    raise RuntimeError("Imagem indisponível em todas as URLs candidatas")
+
+
+def _resumir_url_seguro(url):
+    """resumir_url com fallback local (módulo antigo em cache na nuvem)."""
+    resumir = getattr(imagem, "resumir_url", None)
+    if resumir is not None:
+        try:
+            return resumir(url)
+        except Exception:
+            pass
+    texto = str(url)
+    return texto if len(texto) <= 110 else texto[:109] + "…"
+
+
+def _url_gatherer_segura(urls):
+    """url_gatherer com fallback local — foi o AttributeError do print:
+    o Streamlit Cloud recarregou app.py novo com src.imagem antigo em
+    memória, sem a função nova."""
+    buscar = getattr(imagem, "url_gatherer", None)
+    if buscar is not None:
+        try:
+            return buscar(urls)
+        except Exception:
+            pass
+    for url in urls or []:
+        if url and str(url).startswith("https://gatherer.wizards.com/"):
+            return url
+    return None
+
+
+def _urls_da_carta_seguro(carta):
+    buscar = getattr(imagem, "urls_da_carta", None)
+    if buscar is not None:
+        return buscar(carta)
+    urls = []
+    for url in [getattr(carta, "imagem_url", None),
+                *(getattr(carta, "imagem_urls", None) or [])]:
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
+def _buscar_gatherer_seguro(nome):
+    detalhado = getattr(magic, "buscar_imagens_gatherer_detalhado", None)
+    if detalhado is not None:
+        return detalhado(nome)
+    simples = getattr(magic, "buscar_imagens_gatherer", None)
+    if simples is not None:
+        return simples(nome), "consulta Gatherer (módulo antigo em cache)"
+    return [], "consulta Gatherer indisponível (módulo antigo em cache)"
+
+
+def _placeholder_carta(coluna, nome):
+    try:
+        coluna.markdown(
+            '<div class="carta-placeholder"><div class="icone">🃏</div>'
+            f'<div class="nome">{html.escape(str(nome))}</div>'
+            '<div class="aviso">Imagem indisponível no momento</div></div>',
+            unsafe_allow_html=True,
+        )
+    except Exception:
+        pass
 
 
 def _tentar_baixar(urls, tentativas):
@@ -85,26 +154,34 @@ def _tentar_baixar(urls, tentativas):
         return None
     try:
         return baixar_imagem_cache(tuple(urls))
-    except imagem.ImagemIndisponivel as erro:
-        tentativas.extend(getattr(erro, "tentativas", []))
-    except Exception as erro:  # nunca derruba a página por causa da imagem
-        tentativas.append({"url": urls[0], "resultado": f"erro {type(erro).__name__}: {erro}"[:160]})
+    except Exception as erro:  # ImagemIndisponivel ou módulo antigo em cache
+        if getattr(erro, "tentativas", None):
+            tentativas.extend(erro.tentativas)
+        else:
+            tentativas.append({"url": urls[0], "resultado": f"erro {type(erro).__name__}: {erro}"[:160]})
     return None
 
 
 def _diagnostico_imagem(coluna, tentativas, notas):
     """Expander discreto com cada URL tentada e o resultado (p/ print)."""
+    try:
+        _diagnostico_imagem_interno(coluna, tentativas, notas)
+    except Exception:
+        pass
+
+
+def _diagnostico_imagem_interno(coluna, tentativas, notas):
     with coluna.expander("Detalhes da imagem"):
         for nota in notas:
             st.caption(nota)
         if tentativas:
             for t in tentativas:
-                st.caption(f"• {imagem.resumir_url(t['url'])} → {t['resultado']}")
+                st.caption(f"• {_resumir_url_seguro(t.get('url', ''))} → {t.get('resultado', '?')}")
         else:
             st.caption("• Nenhuma URL de imagem foi tentada (carta sem candidatas).")
 
 
-def mostrar_imagem_carta(coluna, carta):
+def _mostrar_imagem_carta(coluna, carta):
     """Imagem da carta: bytes do servidor, Gatherer no navegador, placeholder.
 
     Ordem final de tentativas:
@@ -121,13 +198,13 @@ def mostrar_imagem_carta(coluna, carta):
     tentativas, notas = [], []
     urls_gatherer = []
     try:
-        urls = imagem.urls_da_carta(carta)
+        urls = _urls_da_carta_seguro(carta)
         conteudo = _tentar_baixar(urls, tentativas)
         if conteudo:
             coluna.image(conteudo, caption=nome)
             return
         if getattr(carta, "jogo", None) == "magic":
-            urls_gatherer, info = magic.buscar_imagens_gatherer_detalhado(str(nome))
+            urls_gatherer, info = _buscar_gatherer_seguro(str(nome))
             notas.append(info)
             novas = [u for u in urls_gatherer if u not in urls]
             conteudo = _tentar_baixar(novas, tentativas)
@@ -139,9 +216,9 @@ def mostrar_imagem_carta(coluna, carta):
         notas.append(f"erro inesperado: {type(erro).__name__}: {erro}"[:160])
 
     # 3) Direto no navegador (Gatherer https), com fallback visual próprio.
-    url_navegador = imagem.url_gatherer(urls_gatherer)
+    url_navegador = _url_gatherer_segura(urls_gatherer)
     if url_navegador:
-        notas.append(f"tentando no navegador: {imagem.resumir_url(url_navegador)}")
+        notas.append(f"tentando no navegador: {_resumir_url_seguro(url_navegador)}")
         nome_html = html.escape(str(nome))
         url_html = html.escape(url_navegador, quote=True)
         with coluna:
@@ -169,13 +246,16 @@ def mostrar_imagem_carta(coluna, carta):
         return
 
     # 4) Placeholder + diagnóstico.
-    coluna.markdown(
-        '<div class="carta-placeholder"><div class="icone">🃏</div>'
-        f'<div class="nome">{html.escape(str(nome))}</div>'
-        '<div class="aviso">Imagem indisponível no momento</div></div>',
-        unsafe_allow_html=True,
-    )
+    _placeholder_carta(coluna, nome)
     _diagnostico_imagem(coluna, tentativas, notas)
+
+
+def mostrar_imagem_carta(coluna, carta):
+    """Wrapper à prova de traceback: qualquer erro vira placeholder."""
+    try:
+        _mostrar_imagem_carta(coluna, carta)
+    except Exception:
+        _placeholder_carta(coluna, getattr(carta, "nome", "Carta"))
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
