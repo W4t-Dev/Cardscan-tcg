@@ -10,7 +10,7 @@ from src.carta import Carta
 
 class RespostaFalsa:
     def __init__(self, dados, status=200):
-        self._dados, self.status_code = dados, status
+        self._dados, self.status_code, self.headers = dados, status, {}
     def json(self):
         return self._dados
     def raise_for_status(self):
@@ -36,13 +36,13 @@ def test_magic_adaptador(monkeypatch):
              "image_uris": {"normal": "http://img"}, "prices": {"usd": "1.20"},
              "collector_number": "240", "type_line": "Artifact", "cmc": 1,
              "colors": [], "legalities": {"commander": "legal"}}
-    monkeypatch.setattr(magic.requests, "get", lambda *a, **k: RespostaFalsa(dados))
+    monkeypatch.setattr(magic.http, "get", lambda *a, **k: RespostaFalsa(dados))
     carta = magic.buscar_carta("Sol Ring")
     assert carta.nome == "Sol Ring" and carta.preco_usd == 1.20 and carta.jogo == "magic"
 
 
 def test_magic_nao_encontrada(monkeypatch):
-    monkeypatch.setattr(magic.requests, "get", lambda *a, **k: RespostaFalsa({}, 404))
+    monkeypatch.setattr(magic.http, "get", lambda *a, **k: RespostaFalsa({}, 404))
     assert magic.buscar_carta("xyz") is None
 
 
@@ -53,14 +53,14 @@ def test_pokemon_adaptador(monkeypatch):
                "types": ["Lightning"],
                "pricing": {"tcgplayer": {"normal": {"marketPrice": 2.5}}}}
     respostas = iter([RespostaFalsa(busca), RespostaFalsa(detalhe)])
-    monkeypatch.setattr(pokemon.requests, "get", lambda *a, **k: next(respostas))
+    monkeypatch.setattr(pokemon.http, "get", lambda *a, **k: next(respostas))
     carta = pokemon.buscar_carta("Pikachu")
     assert carta.nome == "Pikachu" and carta.imagem_url.endswith("/high.webp")
     assert carta.preco_usd == 2.5 and carta.cores == ["Lightning"]
 
 
 def test_pokemon_sem_resultado(monkeypatch):
-    monkeypatch.setattr(pokemon.requests, "get", lambda *a, **k: RespostaFalsa([]))
+    monkeypatch.setattr(pokemon.http, "get", lambda *a, **k: RespostaFalsa([]))
     assert pokemon.buscar_carta("xyz") is None
 
 
@@ -81,10 +81,10 @@ def test_cotacao_fallback_sem_cotacao():
 
 def test_buscar_cotacao_ok_e_falha(monkeypatch):
     dados = {"amount": 1, "base": "USD", "date": "2026-12-29", "rates": {"BRL": 5.4321}}
-    monkeypatch.setattr(cotacao.requests, "get", lambda *a, **k: RespostaFalsa(dados))
+    monkeypatch.setattr(cotacao.http, "get", lambda *a, **k: RespostaFalsa(dados))
     assert cotacao.buscar_cotacao() == {"valor": 5.4321, "data": "2026-12-29"}
 
     def falha(*a, **k):
         raise cotacao.requests.ConnectionError("sem rede")
-    monkeypatch.setattr(cotacao.requests, "get", falha)
+    monkeypatch.setattr(cotacao.http, "get", falha)
     assert cotacao.buscar_cotacao() is None

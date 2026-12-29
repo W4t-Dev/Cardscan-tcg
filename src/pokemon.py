@@ -2,8 +2,9 @@
 
 Documentação: https://tcgdex.dev
 """
-import requests
+import time
 
+from src import http
 from src.carta import Carta
 
 BASE = "https://api.tcgdex.net/v2/pt-br"
@@ -17,7 +18,7 @@ def _preco(dados: dict) -> float | None:
 
 
 def _detalhes(card_id: str) -> Carta | None:
-    resposta = requests.get(f"{BASE}/cards/{card_id}", timeout=10)
+    resposta = http.get(f"{BASE}/cards/{card_id}", timeout=10)
     if resposta.status_code == 404:
         return None
     resposta.raise_for_status()
@@ -38,7 +39,7 @@ def _detalhes(card_id: str) -> Carta | None:
 
 def buscar_carta(nome: str) -> Carta | None:
     """Busca uma carta de Pokémon pelo nome (primeiro resultado)."""
-    resposta = requests.get(f"{BASE}/cards", params={"name": nome}, timeout=10)
+    resposta = http.get(f"{BASE}/cards", params={"name": nome}, timeout=10)
     resposta.raise_for_status()
     resultados = resposta.json()
     if not resultados:
@@ -51,6 +52,7 @@ def buscar_varias(nomes: list[str]) -> dict[str, Carta]:
     resultado = {}
     for nome in nomes:
         carta = buscar_carta(nome)
+        time.sleep(0.1)  # pausa curta entre chamadas à TCGdex
         if carta:
             resultado[nome] = carta
     return resultado

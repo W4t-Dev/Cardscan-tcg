@@ -73,6 +73,16 @@ def preco_principal(preco_usd):
     return cotacao.formatar_brl(em_reais) if em_reais is not None else cotacao.formatar_usd(preco_usd)
 
 
+
+def mostrar_erro_api(erro):
+    """Mensagem amigável + detalhe técnico discreto para diagnóstico."""
+    st.warning("A API do jogo está indisponível no momento. Tente de novo em alguns minutos.")
+    status = getattr(getattr(erro, "response", None), "status_code", None)
+    detalhe = f"HTTP {status}" if status else type(erro).__name__
+    with st.expander("Detalhes"):
+        st.caption(f"Erro ao consultar a API: {detalhe}")
+
+
 aba_busca, aba_decks = st.tabs(["🔎 Buscar carta", "🃏 Decks"])
 
 with aba_busca:
@@ -88,9 +98,9 @@ with aba_busca:
         try:
             with st.spinner("Consultando a API..."):
                 carta = buscar_carta_cache(jogo, nome)
-        except requests.RequestException:
+        except requests.RequestException as erro:
             carta = "erro"
-            st.warning("A API do jogo está indisponível no momento. Tente de novo em alguns minutos.")
+            mostrar_erro_api(erro)
         if carta is None:
             st.error("Carta não encontrada. Confira o nome e tente de novo.")
         elif carta != "erro":
@@ -215,9 +225,9 @@ with aba_decks:
         try:
             with st.spinner(f"Identificando {len(nomes)} cartas..."):
                 cartas = buscar_varias_cache(jogo_deck, tuple(nomes))
-        except requests.RequestException:
+        except requests.RequestException as erro:
             cartas = {}
-            st.warning("A API do jogo está indisponível no momento. Tente de novo em alguns minutos.")
+            mostrar_erro_api(erro)
         resumo = deck.analisar(itens, cartas)
 
         col1, col2, col3 = st.columns(3)

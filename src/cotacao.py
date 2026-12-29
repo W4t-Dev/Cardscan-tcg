@@ -6,13 +6,15 @@ retornamos None e a interface mostra só o US$, sem quebrar.
 """
 import requests
 
+from src import http
+
 URL_COTACAO = "https://api.frankfurter.app/latest?from=USD&to=BRL"
 
 
 def buscar_cotacao(timeout: int = 8) -> dict | None:
     """Retorna {"valor": float, "data": "AAAA-MM-DD"} ou None se indisponível."""
     try:
-        resp = requests.get(URL_COTACAO, timeout=timeout)
+        resp = http.get(URL_COTACAO, timeout=timeout)
         resp.raise_for_status()
         dados = resp.json()
         valor = float(dados["rates"]["BRL"])
