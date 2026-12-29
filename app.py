@@ -2,10 +2,12 @@
 
 Rode com: streamlit run app.py
 """
+import html
+
 import requests
 import streamlit as st
 
-from src import cotacao, deck, decks_salvos, magic, pokemon
+from src import cotacao, deck, decks_salvos, imagem, magic, pokemon
 
 st.set_page_config(page_title="CardScan TCG", page_icon="🃏", layout="wide")
 
@@ -35,6 +37,13 @@ st.markdown(
     .st-key-exemplos [data-testid="stColumn"] { min-width: 0; flex: 1 1 0; }
     .st-key-exemplos .stButton > button { width: 100%; padding: .35rem .25rem;
         font-size: .85rem; white-space: normal; line-height: 1.15; }
+    .carta-placeholder { aspect-ratio: 63/88; display:flex; flex-direction:column;
+        align-items:center; justify-content:center; gap:.6rem; text-align:center;
+        background:linear-gradient(160deg,#232a45,#141a2e); border:1px solid #d4af3766;
+        border-radius:16px; padding:1.2rem; box-shadow:0 10px 30px rgba(0,0,0,.45); }
+    .carta-placeholder .icone { font-size:2.6rem; }
+    .carta-placeholder .nome { color:#f6e27a; font-weight:700; font-size:1.15rem; }
+    .carta-placeholder .aviso { color:#b8bdd0; font-size:.85rem; }
     </style>
     <div class="hero">
       <h1>🃏 CardScan TCG</h1>
@@ -56,6 +65,30 @@ def buscar_carta_cache(jogo: str, nome: str):
 def buscar_varias_cache(jogo: str, nomes: tuple):
     modulo = magic if jogo == "Magic" else pokemon
     return modulo.buscar_varias(list(nomes))
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def baixar_imagem_cache(urls: tuple):
+    """Bytes da imagem baixados no servidor (cache de 24h).
+
+    Exibir st.image(bytes) evita depender de hotlink da URL externa no
+    navegador de quem abre o app publicado.
+    """
+    return imagem.baixar_imagem(list(urls))
+
+
+def mostrar_imagem_carta(coluna, carta):
+    """Imagem da carta via bytes; placeholder elegante se nada baixar."""
+    conteudo = baixar_imagem_cache(tuple(carta.urls_imagem)) if carta.urls_imagem else None
+    if conteudo:
+        coluna.image(conteudo, caption=carta.nome)
+    else:
+        coluna.markdown(
+            '<div class="carta-placeholder"><div class="icone">🃏</div>'
+            f'<div class="nome">{html.escape(carta.nome)}</div>'
+            '<div class="aviso">Imagem indisponível no momento</div></div>',
+            unsafe_allow_html=True,
+        )
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -118,8 +151,7 @@ with aba_busca:
         elif carta != "erro":
             st.markdown('<div class="carta-card">', unsafe_allow_html=True)
             col_img, col_dados = st.columns([1, 2])
-            if carta.imagem_url:
-                col_img.image(carta.imagem_url, caption=carta.nome)
+            mostrar_imagem_carta(col_img, carta)
             selos = f'<span class="selo">{carta.edicao}</span><span class="selo">{carta.raridade}</span>'
             if carta.tipo:
                 selos += f'<span class="selo">{carta.tipo}</span>'

@@ -32,34 +32,50 @@ _STATUS_IMAGEM_OK = {"highres_scan", "lowres"}
 _ORDEM_IMAGEM = ("normal", "large", "png", "small", "border_crop")
 
 
-def _imagem_de_uris(uris: dict | None) -> str | None:
+def _imagens_de_uris(uris: dict | None) -> list[str]:
+    """URLs candidatas de um image_uris, na ordem normal/large/png/small..."""
+    urls = []
     for chave in _ORDEM_IMAGEM:
         url = (uris or {}).get(chave)
         if url and isinstance(url, str) and url.startswith(("https://", "http://")):
-            return url
-    return None
+            if url not in urls:
+                urls.append(url)
+    return urls
+
+
+def _imagem_de_uris(uris: dict | None) -> str | None:
+    urls = _imagens_de_uris(uris)
+    return urls[0] if urls else None
+
+
+def _imagens_validas(dados: dict) -> list[str]:
+    """URLs candidatas utilizáveis da impressão ([] se placeholder/ausente).
+
+    Inclui todos os tamanhos e, em cartas de duas faces, as faces seguintes:
+    se o download de uma URL falhar, a interface tenta a próxima candidata.
+    """
+    status = dados.get("image_status")
+    if status and status not in _STATUS_IMAGEM_OK:
+        return []
+    urls = _imagens_de_uris(dados.get("image_uris"))
+    for face in dados.get("card_faces") or []:  # cartas de duas faces
+        for url in _imagens_de_uris(face.get("image_uris")):
+            if url not in urls:
+                urls.append(url)
+    return urls
 
 
 def _imagem_valida(dados: dict) -> str | None:
     """URL de imagem utilizável da impressão, ou None se placeholder/ausente."""
-    status = dados.get("image_status")
-    if status and status not in _STATUS_IMAGEM_OK:
-        return None
-    imagem = _imagem_de_uris(dados.get("image_uris"))
-    if imagem:
-        return imagem
-    for face in dados.get("card_faces") or []:  # cartas de duas faces
-        imagem = _imagem_de_uris(face.get("image_uris"))
-        if imagem:
-            return imagem
-    return None
+    urls = _imagens_validas(dados)
+    return urls[0] if urls else None
 
 
-def _buscar_imagem_alternativa(dados: dict) -> str | None:
-    """Outra impressão da mesma carta com imagem válida (scan highres/lowres).
+def _buscar_imagens_alternativas(dados: dict) -> list[str]:
+    """URLs de imagem de outras impressões da mesma carta (highres primeiro).
 
     Usado quando a impressão principal é futura/placeholder. Qualquer falha
-    aqui devolve None: a carta continua válida, só sem imagem.
+    aqui devolve []: a carta continua válida, só sem imagem.
     """
     url = dados.get("prints_search_uri")
     params = None
@@ -67,8 +83,9 @@ def _buscar_imagem_alternativa(dados: dict) -> str | None:
         url = f"{BASE}/cards/search"
         params = {"q": f"oracleid:{dados['oracle_id']}", "unique": "prints"}
     if not url:
-        return None
-    candidatas: list[tuple[int, str]] = []  # (prioridade, url); highres primeiro
+        return []
+    candidatas: list[tuple[int, int, list[str]]] = []  # (prioridade, ordem, urls)
+    ordem = 0
     try:
         for _ in range(2):  # no máximo 2 páginas de impressões
             resposta = http.get(url, params=params, timeout=10)
@@ -76,10 +93,11 @@ def _buscar_imagem_alternativa(dados: dict) -> str | None:
                 break
             corpo = resposta.json()
             for impressao in corpo.get("data", []):
-                imagem = _imagem_valida(impressao)
-                if imagem:
+                urls = _imagens_validas(impressao)
+                if urls:
                     prioridade = 0 if impressao.get("image_status") == "highres_scan" else 1
-                    candidatas.append((prioridade, imagem))
+                    candidatas.append((prioridade, ordem, urls))
+                    ordem += 1
             if candidatas and candidatas[0][0] == 0:
                 break
             url, params = corpo.get("next_page"), None
@@ -87,17 +105,26 @@ def _buscar_imagem_alternativa(dados: dict) -> str | None:
                 break
             time.sleep(0.1)  # respeita o rate limit de busca da Scryfall
     except Exception:
-        return None
-    if not candidatas:
-        return None
-    candidatas.sort(key=lambda item: item[0])
-    return candidatas[0][1]
+        return []
+    candidatas.sort(key=lambda item: (item[0], item[1]))
+    resultado: list[str] = []
+    for _, _, urls in candidatas:
+        for url_imagem in urls:
+            if url_imagem not in resultado:
+                resultado.append(url_imagem)
+    return resultado
 
 
-def _para_carta(dados: dict, imagem_url: str | None = None) -> Carta:
-    # imagem_url explícita (de outra impressão) tem prioridade; senão, a da
-    # própria impressão, se utilizável.
-    imagem = imagem_url or _imagem_valida(dados)
+def _buscar_imagem_alternativa(dados: dict) -> str | None:
+    urls = _buscar_imagens_alternativas(dados)
+    return urls[0] if urls else None
+
+
+def _para_carta(dados: dict, imagem_urls: list[str] | None = None) -> Carta:
+    # imagem_urls explícitas (de outra impressão) têm prioridade; senão, as
+    # candidatas da própria impressão, se utilizáveis.
+    urls = imagem_urls if imagem_urls is not None else _imagens_validas(dados)
+    imagem = urls[0] if urls else None
 
     preco = dados.get("prices", {}).get("usd")
     return Carta(
@@ -106,6 +133,7 @@ def _para_carta(dados: dict, imagem_url: str | None = None) -> Carta:
         edicao=dados.get("set_name", ""),
         raridade=dados.get("rarity", ""),
         imagem_url=imagem,
+        imagem_urls=urls,
         preco_usd=float(preco) if preco else None,
         numero=dados.get("collector_number"),
         tipo=dados.get("type_line"),
@@ -132,6 +160,7 @@ def _para_carta_alt(dados: dict) -> Carta:
         edicao=dados.get("setName") or dados.get("set", ""),
         raridade=(dados.get("rarity") or "").lower(),
         imagem_url=imagem,
+        imagem_urls=[imagem] if imagem else [],
         preco_usd=None,  # a fonte alternativa não publica preços
         numero=str(dados["number"]) if dados.get("number") is not None else None,
         tipo=dados.get("type"),
@@ -178,7 +207,7 @@ def buscar_carta(nome: str) -> Carta | None:
         return _para_carta(dados)
     # Impressão sem imagem utilizável (ex.: edição futura): mantém nome/preço
     # desta impressão, mas pega a imagem de outra impressão da mesma carta.
-    return _para_carta(dados, imagem_url=_buscar_imagem_alternativa(dados))
+    return _para_carta(dados, imagem_urls=_buscar_imagens_alternativas(dados))
 
 
 def _buscar_varias_alt(nomes: list[str]) -> dict[str, Carta]:
@@ -219,7 +248,7 @@ def buscar_varias(nomes: list[str]) -> dict[str, Carta]:
                 carta = _para_carta(dados)
             else:  # impressão placeholder: imagem de outra impressão
                 carta = _para_carta(
-                    dados, imagem_url=_buscar_imagem_alternativa(dados)
+                    dados, imagem_urls=_buscar_imagens_alternativas(dados)
                 )
                 time.sleep(0.1)  # rate limit de busca da Scryfall
             encontradas[carta.nome.lower()] = carta

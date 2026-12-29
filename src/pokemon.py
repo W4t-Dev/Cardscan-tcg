@@ -24,12 +24,20 @@ def _detalhes(card_id: str) -> Carta | None:
     resposta.raise_for_status()
     dados = resposta.json()
     imagem = dados.get("image")
+    # Candidatas em ordem de preferência: se o download de uma falhar, a
+    # interface tenta a próxima antes de mostrar o placeholder.
+    candidatas = (
+        [f"{imagem}/high.webp", f"{imagem}/low.webp",
+         f"{imagem}/high.png", f"{imagem}/low.png"]
+        if imagem else []
+    )
     return Carta(
         nome=dados["name"],
         jogo="pokemon",
         edicao=dados.get("set", {}).get("name", ""),
         raridade=dados.get("rarity", ""),
-        imagem_url=f"{imagem}/high.webp" if imagem else None,
+        imagem_url=candidatas[0] if candidatas else None,
+        imagem_urls=candidatas,
         preco_usd=_preco(dados),
         numero=str(dados.get("localId", "")) or None,
         tipo=dados.get("category"),
