@@ -156,3 +156,56 @@ def test_ler_nome_so_lixo_pede_outra_foto():
     assert resultado["disponivel"] is True
     assert resultado["candidatos"] == []
     assert "carta reta" in resultado["mensagem"]
+
+
+def test_ordenar_cantos_geometria():
+    # Cantos embaralhados de uma carta inclinada (foto real de referência).
+    embaralhados = [(1107, 1369), (529, 116), (300, 1217), (1291, 262)]
+    ordenados = ocr.ordenar_cantos(embaralhados)
+    assert ordenados == [
+        (529.0, 116.0), (1291.0, 262.0),
+        (1107.0, 1369.0), (300.0, 1217.0),
+    ]
+    assert ocr._quadrilatero_plausivel(ordenados, 1600 * 1452)
+    # Quadrado pequeno no canto não é carta.
+    pequeno = [(0, 0), (50, 0), (50, 50), (0, 50)]
+    assert not ocr._quadrilatero_plausivel(pequeno, 1600 * 1452)
+
+
+def test_nome_pokemon_dourado_com_estagio_e_ps():
+    # Carta full-art dourada: estágio antes, PS depois, sufixo ex no nome.
+    assert ocr.candidatos_nome("BÁSICO Mega Darkrai ex PS 280")[0] == \
+        "Mega Darkrai ex"
+    assert ocr.pontuar_candidato("Mega Darkrai ex") >= ocr.QUALIDADE_MINIMA
+
+
+def test_detectar_carta_inclinada_e_variantes_de_canal():
+    try:
+        import cv2  # noqa: F401
+    except Exception:
+        return  # sem OpenCV no ambiente: fallback cobre o fluxo
+    import io
+
+    from PIL import Image, ImageDraw
+
+    # Carta inclinada sobre fundo escuro, como foto segurada na mão.
+    foto = Image.new("RGB", (900, 1100), (30, 40, 90))
+    carta = Image.new("RGB", (500, 700), (240, 210, 90))
+    desenho = ImageDraw.Draw(carta)
+    desenho.rectangle((5, 5, 495, 695), outline="black", width=8)
+    desenho.text((120, 40), "Mega Darkrai ex", fill="black")
+    inclinada = carta.rotate(12, expand=True, fillcolor=(30, 40, 90))
+    foto.paste(inclinada, (150, 150))
+    detectada = ocr.detectar_carta(foto)
+    assert detectada is not None
+    assert detectada.size == (750, 1050)
+    variantes = ocr._variantes_carta_endireitada(detectada)
+    rotulos = [rotulo for _img, _psms, rotulo in variantes]
+    assert any("V CLAHE" in r for r in rotulos)
+    assert any("L CLAHE" in r for r in rotulos)
+    assert any("adaptativo" in r for r in rotulos)
+    # Variantes da carta vêm antes dos recortes da foto inteira.
+    saida = io.BytesIO()
+    foto.save(saida, format="PNG")
+    todas = ocr._preparar_variantes(saida.getvalue())
+    assert todas[0][2].startswith("carta ")

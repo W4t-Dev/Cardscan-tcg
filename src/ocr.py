@@ -1,10 +1,14 @@
 """Identificação da carta pela foto: OCR do nome (Tesseract, opcional).
 
-A leitura tenta várias versões da faixa superior da carta (recortes,
-contraste, binarização de Otsu, inversão e ampliações) e vários modos de
-segmentação do Tesseract. Cada linha recebe uma pontuação de qualidade:
-leituras sem cara de nome são descartadas em vez de preencher a busca com
-lixo. A correção para o nome oficial fica nos adaptadores de cada jogo.
+Quando o OpenCV está disponível, a carta é detectada na foto (quadrilátero
+das bordas) e endireitada por correção de perspectiva; a faixa do nome é
+então recortada em coordenadas relativas da carta, com variantes de canais
+de cor (HSV/LAB) e equalização — o que separa texto dourado sobre fundo
+dourado em cartas full-art/holográficas. Sem OpenCV ou sem detecção, cai
+para os recortes proporcionais da foto inteira. Cada linha recebe uma
+pontuação de qualidade: leituras sem cara de nome são descartadas em vez
+de preencher a busca com lixo. A correção para o nome oficial fica nos
+adaptadores de cada jogo.
 
 A lógica de limpeza/pontuação é pura e testável sem OCR instalado. Se
 pytesseract, o binário tesseract ou Pillow faltarem, ``ler_nome`` devolve
@@ -35,7 +39,11 @@ _IGNORAR = {
 _PALAVRAS_CURTAS_OK = {
     "a", "an", "and", "da", "das", "de", "do", "dos", "e", "em", "in",
     "mr", "no", "o", "of", "on", "os", "the", "to", "um", "uma",
+    # Sufixos de cartas Pokémon que fazem parte do nome.
+    "ex", "gx", "v", "vmax", "vstar",
 }
+# Rótulos de estágio que o OCR lê colados antes do nome ("BÁSICO Mega ...").
+_PREFIXOS_ESTAGIO = {"basic", "basico", "stage", "estagio"}
 _VOGAIS = set("aeiou")
 
 
@@ -60,7 +68,11 @@ def limpar_linha(linha):
     texto = re.sub(r"\s+", " ", texto).strip(" .-—–:;,'\"")
     # Número solto no fim costuma ser custo/HP lido junto do nome.
     texto = re.sub(r"\s+\d{1,3}$", "", texto).strip()
-    return texto
+    # "BÁSICO Mega Darkrai ex": o estágio vem antes do nome, não é o nome.
+    palavras = texto.split()
+    while len(palavras) > 1 and _normalizar(palavras[0]) in _PREFIXOS_ESTAGIO:
+        palavras = palavras[1:]
+    return " ".join(palavras)
 
 
 def pontuar_candidato(linha):
@@ -221,6 +233,168 @@ def _redimensionar(imagem):
     )
 
 
+# --- Detecção da carta e correção de perspectiva (OpenCV, opcional) ---
+
+def ordenar_cantos(pontos):
+    """Ordena 4 pontos como [superior-esq, superior-dir, inferior-dir,
+    inferior-esq]. Geometria pura, testável sem OpenCV."""
+    pts = [(float(x), float(y)) for x, y in pontos]
+    if len(pts) != 4:
+        raise ValueError("são necessários exatamente 4 cantos")
+    por_soma = sorted(pts, key=lambda p: p[0] + p[1])
+    por_dif = sorted(pts, key=lambda p: p[1] - p[0])
+    return [por_soma[0], por_dif[0], por_soma[-1], por_dif[-1]]
+
+
+def _lados(cantos):
+    import math
+
+    def dist(a, b):
+        return math.hypot(a[0] - b[0], a[1] - b[1])
+
+    largura = (dist(cantos[0], cantos[1]) + dist(cantos[3], cantos[2])) / 2
+    altura = (dist(cantos[0], cantos[3]) + dist(cantos[1], cantos[2])) / 2
+    return largura, altura
+
+
+def _quadrilatero_plausivel(cantos, area_foto):
+    """Carta de TCG: ocupa boa parte da foto e proporção ~63x88mm."""
+    largura, altura = _lados(cantos)
+    if largura < 80 or altura < 80:
+        return False
+    proporcao = largura / altura
+    if not 0.5 <= proporcao <= 0.95:
+        return False
+    # Área do quadrilátero (shoelace) entre 12% e 98% da foto.
+    area = abs(sum(
+        cantos[i][0] * cantos[(i + 1) % 4][1]
+        - cantos[(i + 1) % 4][0] * cantos[i][1]
+        for i in range(4)
+    )) / 2
+    return 0.12 * area_foto <= area <= 0.98 * area_foto
+
+
+def detectar_carta(imagem_pil):
+    """Detecta a carta e devolve a imagem endireitada (PIL) ou None.
+
+    Bordas (Canny) -> maior contorno externo aproximado a quadrilátero
+    plausível -> warp de perspectiva para 750x1050. Qualquer falha
+    (sem OpenCV/numpy, sem quadrilátero) devolve None e o chamador usa
+    os recortes proporcionais da foto.
+    """
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return None
+    try:
+        rgb = np.array(imagem_pil.convert("RGB"))
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        cinza = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        altura_foto, largura_foto = cinza.shape
+        area_foto = largura_foto * altura_foto
+        borrada = cv2.GaussianBlur(cinza, (5, 5), 0)
+        for limiar_baixo, limiar_alto in ((50, 150), (30, 100), (75, 200)):
+            bordas = cv2.Canny(borrada, limiar_baixo, limiar_alto)
+            bordas = cv2.dilate(
+                bordas, np.ones((3, 3), np.uint8), iterations=1
+            )
+            contornos, _ = cv2.findContours(
+                bordas, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+            )
+            contornos = sorted(
+                contornos, key=cv2.contourArea, reverse=True
+            )[:6]
+            for contorno in contornos:
+                perimetro = cv2.arcLength(contorno, True)
+                for eps in (0.02, 0.015, 0.025, 0.03, 0.04):
+                    aprox = cv2.approxPolyDP(
+                        contorno, eps * perimetro, True
+                    )
+                    if len(aprox) != 4:
+                        continue
+                    cantos = ordenar_cantos(
+                        [tuple(p) for p in aprox.reshape(4, 2)]
+                    )
+                    if not _quadrilatero_plausivel(cantos, area_foto):
+                        continue
+                    origem = np.array(cantos, dtype="float32")
+                    destino = np.array(
+                        [[0, 0], [749, 0], [749, 1049], [0, 1049]],
+                        dtype="float32",
+                    )
+                    matriz = cv2.getPerspectiveTransform(origem, destino)
+                    endireitada = cv2.warpPerspective(
+                        bgr, matriz, (750, 1050)
+                    )
+                    from PIL import Image
+
+                    return Image.fromarray(
+                        cv2.cvtColor(endireitada, cv2.COLOR_BGR2RGB)
+                    )
+    except Exception:
+        return None
+    return None
+
+
+def _variantes_carta_endireitada(carta_pil):
+    """Variantes da faixa do nome da carta já endireitada.
+
+    Em cartas douradas/holográficas o texto some no cinza comum; os
+    canais V (HSV) e L (LAB) com CLAHE e o canal S (saturação) separam
+    melhor o contorno das letras. Dois recortes horizontais: faixa
+    inteira e miolo do nome (sem estágio à esquerda nem HP à direita).
+    """
+    try:
+        import cv2
+        import numpy as np
+        from PIL import Image
+    except Exception:
+        return []
+    try:
+        rgb = np.array(carta_pil.convert("RGB"))
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        altura, largura = bgr.shape[:2]
+        faixa = bgr[int(altura * 0.015):int(altura * 0.125), :]
+        recortes = [
+            ("carta nome", faixa[:, int(largura * 0.04):int(largura * 0.96)]),
+            ("carta miolo", faixa[:, int(largura * 0.15):int(largura * 0.78)]),
+        ]
+        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+        variantes = []
+        for rotulo, recorte in recortes:
+            hsv = cv2.cvtColor(recorte, cv2.COLOR_BGR2HSV)
+            lab = cv2.cvtColor(recorte, cv2.COLOR_BGR2LAB)
+            canais = [
+                ("V CLAHE", clahe.apply(hsv[:, :, 2])),
+                ("L CLAHE", clahe.apply(lab[:, :, 0])),
+                ("S CLAHE", clahe.apply(hsv[:, :, 1])),
+            ]
+            for nome_canal, canal in canais:
+                variantes.append((
+                    _redimensionar(Image.fromarray(canal)),
+                    (7, 6), f"{rotulo} {nome_canal}",
+                ))
+                _limiar, otsu = cv2.threshold(
+                    canal, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
+                )
+                variantes.append((
+                    _redimensionar(Image.fromarray(otsu)),
+                    (7, 6), f"{rotulo} {nome_canal} Otsu",
+                ))
+            adaptativo = cv2.adaptiveThreshold(
+                canais[0][1], 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                cv2.THRESH_BINARY, 31, 10,
+            )
+            variantes.append((
+                _redimensionar(Image.fromarray(adaptativo)),
+                (7,), f"{rotulo} adaptativo",
+            ))
+        return variantes
+    except Exception:
+        return []
+
+
 def _preparar_variantes(conteudo):
     """Variantes da foto para o OCR: [(imagem, (psms...), rótulo), ...].
 
@@ -233,6 +407,10 @@ def _preparar_variantes(conteudo):
     imagem = Image.open(io.BytesIO(conteudo))
     imagem = ImageOps.exif_transpose(imagem).convert("RGB")
     largura, altura = imagem.size
+    variantes_carta = []
+    carta = detectar_carta(imagem)
+    if carta is not None:
+        variantes_carta = _variantes_carta_endireitada(carta)
     recortes = [
         ("nome 18%", (0, 0, largura, max(int(altura * 0.18), 1)), (7, 6)),
         ("nome 13%", (0, 0, largura, max(int(altura * 0.13), 1)), (7,)),
@@ -254,7 +432,9 @@ def _preparar_variantes(conteudo):
         variantes.append((_binarizar(borrada), psms, f"{rotulo} Otsu"))
         variantes.append((_binarizar(borrada, inverter=True), psms,
                           f"{rotulo} Otsu invertido"))
-    return variantes
+    # Carta endireitada primeiro: é a leitura mais confiável quando a
+    # detecção acerta; os recortes da foto ficam como reserva.
+    return variantes_carta + variantes
 
 
 def _idiomas(jogo):

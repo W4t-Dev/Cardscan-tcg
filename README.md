@@ -15,15 +15,18 @@ seus decks — direto do navegador, inclusive no celular.
 ## Identificar pela câmera
 
 Na aba de busca, abra **“Identificar pela câmera”** e fotografe a carta (ou
-envie uma foto). O app tenta várias versões da faixa do nome (recortes,
-contraste, binarização e modos de leitura do Tesseract), pontua o que leu e
+envie uma foto). O app primeiro tenta detectar a carta na foto e
+endireitá-la (OpenCV, correção de perspectiva), recorta a faixa do nome já
+na carta reta e testa canais de cor e equalização — isso ajuda em carta
+dourada/holográfica, onde o texto some no contraste comum. Sem detecção,
+usa recortes proporcionais da foto. Ele pontua o que leu e
 descarta leitura sem cara de nome. Depois confere no catálogo do jogo —
 autocomplete e busca aproximada da Scryfall para Magic, busca por trecho na
 TCGdex para Pokémon — e mostra **“Você quis dizer...?”** com nomes oficiais
 clicáveis. O campo de busca continua editável.
 
-Para ler bem: carta reta, boa luz, sem brilho de sleeve e ocupando quase
-toda a tela. Se a foto não render uma leitura confiável, o app pede outra
+Para ler bem: boa luz, sem brilho de sleeve e carta ocupando boa parte da
+tela (pode estar um pouco inclinada, o app endireita). Se a foto não render uma leitura confiável, o app pede outra
 foto em vez de preencher a busca com lixo; o campo manual continua ali.
 
 ## Meus decks
@@ -54,7 +57,7 @@ indisponível, sem inventar valor.
 - [x] V1 — Busca por nome nos dois jogos + tela Streamlit
 - [x] V2 — Foto da carta com OCR do nome (câmera do celular ou upload, campo editável)
 - [ ] V2.1 — OCR também do número da coleção
-- [ ] V3 — OpenCV: detectar e endireitar a carta na foto
+- [x] V3 — OpenCV: detectar e endireitar a carta na foto (perspectiva + canais de cor p/ carta dourada)
 - [ ] V4 — Coleção pessoal em SQL com valor total
 - [x] V5 (parcial) — Aba de decks: importar lista, curva de mana, cores/tipos e preço total
 - [x] Meus decks: salvar com nome, abrir, excluir, exportar e importar em JSON
@@ -80,7 +83,7 @@ Testes (lógica pura, sem rede): `python -m pytest tests/`
 
 ## Tecnologias
 
-Python · Streamlit · Requests · Pillow · Tesseract OCR · (em breve) OpenCV, SQLite, FastAPI
+Python · Streamlit · Requests · Pillow · OpenCV · Tesseract OCR · (em breve) SQLite, FastAPI
 
 ## Sobre
 
