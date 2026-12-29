@@ -7,7 +7,10 @@ oficial e preço de mercado em **reais (R$)**, convertido pela cotação do dia
 
 ## 🚀 Demonstração ao vivo
 
-_Link da demonstração no Streamlit Cloud: a preencher após a publicação._
+**👉 [Abrir o CardScan TCG ao vivo](https://w4t-dev-cardscan-tcg-app-bihhke.streamlit.app/)**
+
+Busque uma carta de Magic ou Pokémon, veja o preço em reais e monte e salve
+seus decks — direto do navegador, inclusive no celular.
 
 ## Meus decks
 
@@ -36,7 +39,7 @@ adaptador por jogo. Assim, a interface não precisa saber de qual jogo a carta �
 - [x] Meus decks: salvar com nome, abrir, excluir, exportar e importar em JSON
 - [ ] V6 — API em FastAPI + frente em React
 - [x] Preparação para publicação no Streamlit Cloud (cache, tratamento de erro de API, testes)
-- [ ] Publicação no Streamlit Cloud e link de demonstração
+- [x] Publicação no Streamlit Cloud e link de demonstração
 
 ## Como rodar
 
