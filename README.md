@@ -4,6 +4,10 @@ Identificador de cartas de **Pokémon** e **Magic: The Gathering**: busque pelo
 nome (e, nas próximas versões, pela foto) e veja edição, raridade, imagem
 oficial e preço de mercado.
 
+## 🚀 Demonstração ao vivo
+
+_Link da demonstração no Streamlit Cloud: a preencher após a publicação._
+
 ## Como funciona
 
 Cada jogo tem uma API pública com formato próprio — [TCGdex](https://tcgdex.dev)
@@ -20,6 +24,8 @@ adaptador por jogo. Assim, a interface não precisa saber de qual jogo a carta �
 - [ ] V4 — Coleção pessoal em SQL com valor total
 - [x] V5 (parcial) — Aba de decks: importar lista, curva de mana, cores/tipos e preço total
 - [ ] V6 — API em FastAPI + frente em React
+- [x] Preparação para publicação no Streamlit Cloud (cache, tratamento de erro de API, testes)
+- [ ] Publicação no Streamlit Cloud e link de demonstração
 
 ## Como rodar
 
@@ -27,6 +33,15 @@ adaptador por jogo. Assim, a interface não precisa saber de qual jogo a carta �
 pip install -r requirements.txt
 streamlit run app.py
 ```
+
+Testes (lógica pura, sem rede): `python -m pytest tests/`
+
+## Publicar no Streamlit Cloud
+
+1. Acesse [share.streamlit.io](https://share.streamlit.io) e entre com o GitHub.
+2. **Create app** → **Deploy a public app from GitHub**.
+3. Repository: `W4t-Dev/Cardscan-tcg` · Branch: `main` · Main file path: `app.py`.
+4. **Deploy** e aguarde a instalação; depois copie o link gerado para a seção de demonstração acima.
 
 ## Tecnologias
 
