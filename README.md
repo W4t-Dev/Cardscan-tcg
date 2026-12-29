@@ -2,7 +2,8 @@
 
 Identificador de cartas de **Pokémon** e **Magic: The Gathering**: busque pelo
 nome (e, nas próximas versões, pela foto) e veja edição, raridade, imagem
-oficial e preço de mercado.
+oficial e preço de mercado em **reais (R$)**, convertido pela cotação do dia
+(Frankfurter), com o valor em US$ como referência.
 
 ## 🚀 Demonstração ao vivo
 

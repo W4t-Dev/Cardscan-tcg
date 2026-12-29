@@ -5,7 +5,7 @@ Rode com: streamlit run app.py
 import requests
 import streamlit as st
 
-from src import deck, magic, pokemon
+from src import cotacao, deck, magic, pokemon
 
 st.set_page_config(page_title="CardScan TCG", page_icon="🃏", layout="wide")
 
@@ -53,6 +53,26 @@ def buscar_varias_cache(jogo: str, nomes: tuple):
     return modulo.buscar_varias(list(nomes))
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def cotacao_cache():
+    """Cotação USD→BRL com cache de 6h; None se a API falhar (fallback US$)."""
+    return cotacao.buscar_cotacao()
+
+
+COTACAO = cotacao_cache()
+if COTACAO:
+    data = f" · {COTACAO['data']}" if COTACAO.get("data") else ""
+    st.caption(f"💱 Cotação: US$ 1 = {cotacao.formatar_brl(COTACAO['valor'])}{data} (Frankfurter)")
+else:
+    st.caption("💱 Cotação indisponível no momento — preços exibidos em US$.")
+
+
+def preco_principal(preco_usd):
+    """R$ como principal; US$ se não houver cotação."""
+    em_reais = cotacao.converter(preco_usd, COTACAO)
+    return cotacao.formatar_brl(em_reais) if em_reais is not None else cotacao.formatar_usd(preco_usd)
+
+
 aba_busca, aba_decks = st.tabs(["🔎 Buscar carta", "🃏 Decks"])
 
 with aba_busca:
@@ -84,7 +104,9 @@ with aba_busca:
             col_dados.markdown(f"<h2>{carta.nome}</h2>{selos}", unsafe_allow_html=True)
             m1, m2 = col_dados.columns(2)
             if carta.preco_usd:
-                m1.metric("💰 Preço de mercado", f"US$ {carta.preco_usd:.2f}")
+                m1.metric("💰 Preço de mercado", preco_principal(carta.preco_usd))
+                if COTACAO:
+                    m1.caption(f"≈ {cotacao.formatar_usd(carta.preco_usd)}")
             if carta.numero:
                 m2.metric("🔢 Número", carta.numero)
             st.markdown("</div>", unsafe_allow_html=True)
@@ -114,7 +136,9 @@ with aba_decks:
 
         col1, col2, col3 = st.columns(3)
         col1.metric("Total de cartas", resumo["total_cartas"])
-        col2.metric("Preço total do deck", f"US$ {resumo['preco_total_usd']:.2f}")
+        col2.metric("Preço total do deck", preco_principal(resumo["preco_total_usd"]))
+        if COTACAO:
+            col2.caption(f"≈ {cotacao.formatar_usd(resumo['preco_total_usd'])}")
         col3.metric("Cartas identificadas", f"{len(cartas)}/{len(nomes)}")
 
         if resumo["nao_encontradas"]:
@@ -139,6 +163,7 @@ with aba_decks:
                 "Carta": nome_carta,
                 "Edição": carta.edicao if carta else "—",
                 "Raridade": carta.raridade if carta else "—",
-                "Preço (US$)": carta.preco_usd if carta else None,
+                "Preço (R$)": preco_principal(carta.preco_usd) if carta and carta.preco_usd else "—",
+                "Preço (US$)": cotacao.formatar_usd(carta.preco_usd) if carta and carta.preco_usd else "—",
             })
         st.dataframe(linhas, use_container_width=True)
