@@ -26,7 +26,7 @@ import unicodedata
 # parte da marca guardada na sessão e da chave das sugestões: assim, após
 # um deploy, reenviar exatamente a mesma foto relê com o código novo em
 # vez de reaproveitar o resultado produzido pela versão anterior.
-VERSAO_OCR = 3
+VERSAO_OCR = 4
 QUALIDADE_MINIMA = 55
 _MENSAGEM_FOTO_RUIM = (
     "Não consegui ler um nome confiável nessa foto. Tente de novo com a "
@@ -38,6 +38,29 @@ def marca_foto(conteudo, jogo, versao=VERSAO_OCR):
     """Identidade do resultado guardado: foto + jogo + versão do OCR."""
     resumo = hashlib.sha256(conteudo or b"").hexdigest()
     return f"ocr-v{versao}:{jogo}:{resumo}"
+
+
+def dimensoes_foto(conteudo):
+    """(largura, altura) da foto recebida, ou None — p/ diagnóstico."""
+    try:
+        from PIL import Image, ImageOps
+
+        imagem = ImageOps.exif_transpose(
+            Image.open(io.BytesIO(conteudo or b""))
+        )
+        return imagem.size
+    except Exception:
+        return None
+
+
+def versao_tesseract():
+    """Versão do binário Tesseract, ou None — p/ diagnóstico na nuvem."""
+    try:
+        import pytesseract
+
+        return str(pytesseract.get_tesseract_version())
+    except Exception:
+        return None
 
 
 def obter_resultado_foto(estado, conteudo, jogo, ler, versao=VERSAO_OCR):

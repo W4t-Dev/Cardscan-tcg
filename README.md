@@ -34,6 +34,9 @@ continua editável.
 Para ler bem: boa luz, sem brilho de sleeve e carta ocupando boa parte da
 tela (pode estar um pouco inclinada, o app endireita). Se a foto não render uma leitura confiável, o app pede outra
 foto em vez de preencher a busca com lixo; o campo manual continua ali.
+No rodapé aparece a versão do app e do OCR, e ao enviar uma foto o app
+mostra tamanho/dimensões dela e a versão do Tesseract — útil para
+diagnosticar leitura estranha por print.
 
 ## Meus decks
 

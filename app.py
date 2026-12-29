@@ -10,11 +10,33 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from src import cotacao, deck, decks_salvos, imagem, magic, ocr, pokemon
+from src import recarregar as _recarregar
 
-VERSAO_APP = "1.1.0"
-# Fallback numérico para o caso de o Streamlit Cloud recarregar este
-# app.py com um src.ocr antigo ainda em memória, sem a constante nova.
-VERSAO_OCR_ATUAL = getattr(ocr, "VERSAO_OCR", 3)
+# O Streamlit Cloud reexecuta este app.py a cada deploy, mas mantém os
+# módulos src.* antigos na memória do processo. Sem recarregar, o app
+# novo roda com o pipeline velho: foi assim que o marcador "OCR v3"
+# apareceu continuando a ler "Vlege Oates" após a correção publicada.
+# Dependências primeiro; só recarrega quem mudou no disco.
+try:
+    import sys as _sys
+
+    _recarregar.recarregar_todos([
+        _sys.modules[nome]
+        for nome in (
+            "src.carta", "src.correcao", "src.http", "src.ocr",
+            "src.cotacao", "src.imagem", "src.magic", "src.pokemon",
+            "src.deck", "src.decks_salvos",
+        )
+        if nome in _sys.modules
+    ])
+except Exception:
+    pass
+
+VERSAO_APP = "1.1.1"
+# Versão real do módulo carregado (após o reload acima). Se mesmo assim
+# vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
+# de fingir a versão nova.
+VERSAO_OCR_ATUAL = getattr(ocr, "VERSAO_OCR", 0)
 
 st.set_page_config(page_title="CardScan TCG", page_icon="🃏", layout="wide")
 
@@ -400,6 +422,16 @@ with aba_busca:
         foto = foto_camera or foto_upload
         if foto is not None:
             conteudo_foto = foto.getvalue()
+            # Diagnóstico discreto (print ajuda a separar cache, módulo
+            # antigo, foto reduzida e versão do Tesseract na nuvem).
+            _dim = getattr(ocr, "dimensoes_foto", lambda _c: None)(conteudo_foto)
+            _tess = getattr(ocr, "versao_tesseract", lambda: None)()
+            st.caption(
+                "Foto recebida: "
+                + (f"{_dim[0]}×{_dim[1]} · " if _dim else "")
+                + f"{len(conteudo_foto) / 1024:.0f} KB"
+                + (f" · Tesseract {_tess}" if _tess else "")
+            )
             with st.spinner("Lendo o nome da carta na foto..."):
                 resultado_ocr, relido = _obter_resultado_foto(
                     conteudo_foto, jogo
