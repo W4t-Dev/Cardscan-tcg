@@ -26,12 +26,78 @@ LIMITE_FALLBACK_DECK = 100    # teto de buscas individuais no fallback de deck
 _CORES_ALT = {"White": "W", "Blue": "U", "Black": "B", "Red": "R", "Green": "G"}
 
 
-def _para_carta(dados: dict) -> Carta:
-    imagem = None
-    if dados.get("image_uris"):
-        imagem = dados["image_uris"].get("normal")
-    elif dados.get("card_faces"):  # cartas de duas faces
-        imagem = dados["card_faces"][0].get("image_uris", {}).get("normal")
+# Status de imagem utilizáveis da Scryfall. "placeholder"/"missing" (comum em
+# edições futuras ainda sem scan) apontam para imagem genérica/quebrada.
+_STATUS_IMAGEM_OK = {"highres_scan", "lowres"}
+_ORDEM_IMAGEM = ("normal", "large", "png", "small", "border_crop")
+
+
+def _imagem_de_uris(uris: dict | None) -> str | None:
+    for chave in _ORDEM_IMAGEM:
+        url = (uris or {}).get(chave)
+        if url and isinstance(url, str) and url.startswith(("https://", "http://")):
+            return url
+    return None
+
+
+def _imagem_valida(dados: dict) -> str | None:
+    """URL de imagem utilizável da impressão, ou None se placeholder/ausente."""
+    status = dados.get("image_status")
+    if status and status not in _STATUS_IMAGEM_OK:
+        return None
+    imagem = _imagem_de_uris(dados.get("image_uris"))
+    if imagem:
+        return imagem
+    for face in dados.get("card_faces") or []:  # cartas de duas faces
+        imagem = _imagem_de_uris(face.get("image_uris"))
+        if imagem:
+            return imagem
+    return None
+
+
+def _buscar_imagem_alternativa(dados: dict) -> str | None:
+    """Outra impressão da mesma carta com imagem válida (scan highres/lowres).
+
+    Usado quando a impressão principal é futura/placeholder. Qualquer falha
+    aqui devolve None: a carta continua válida, só sem imagem.
+    """
+    url = dados.get("prints_search_uri")
+    params = None
+    if not url and dados.get("oracle_id"):
+        url = f"{BASE}/cards/search"
+        params = {"q": f"oracleid:{dados['oracle_id']}", "unique": "prints"}
+    if not url:
+        return None
+    candidatas: list[tuple[int, str]] = []  # (prioridade, url); highres primeiro
+    try:
+        for _ in range(2):  # no máximo 2 páginas de impressões
+            resposta = http.get(url, params=params, timeout=10)
+            if resposta.status_code != 200:
+                break
+            corpo = resposta.json()
+            for impressao in corpo.get("data", []):
+                imagem = _imagem_valida(impressao)
+                if imagem:
+                    prioridade = 0 if impressao.get("image_status") == "highres_scan" else 1
+                    candidatas.append((prioridade, imagem))
+            if candidatas and candidatas[0][0] == 0:
+                break
+            url, params = corpo.get("next_page"), None
+            if not corpo.get("has_more") or not url:
+                break
+            time.sleep(0.1)  # respeita o rate limit de busca da Scryfall
+    except Exception:
+        return None
+    if not candidatas:
+        return None
+    candidatas.sort(key=lambda item: item[0])
+    return candidatas[0][1]
+
+
+def _para_carta(dados: dict, imagem_url: str | None = None) -> Carta:
+    # imagem_url explícita (de outra impressão) tem prioridade; senão, a da
+    # própria impressão, se utilizável.
+    imagem = imagem_url or _imagem_valida(dados)
 
     preco = dados.get("prices", {}).get("usd")
     return Carta(
@@ -107,7 +173,12 @@ def buscar_carta(nome: str) -> Carta | None:
     if resposta.status_code in STATUS_FALLBACK:
         return _buscar_alt(nome)
     resposta.raise_for_status()
-    return _para_carta(resposta.json())
+    dados = resposta.json()
+    if _imagem_valida(dados):
+        return _para_carta(dados)
+    # Impressão sem imagem utilizável (ex.: edição futura): mantém nome/preço
+    # desta impressão, mas pega a imagem de outra impressão da mesma carta.
+    return _para_carta(dados, imagem_url=_buscar_imagem_alternativa(dados))
 
 
 def _buscar_varias_alt(nomes: list[str]) -> dict[str, Carta]:
@@ -144,7 +215,13 @@ def buscar_varias(nomes: list[str]) -> dict[str, Carta]:
             return _buscar_varias_alt(nomes)
         resposta.raise_for_status()
         for dados in resposta.json().get("data", []):
-            carta = _para_carta(dados)
+            if _imagem_valida(dados):
+                carta = _para_carta(dados)
+            else:  # impressão placeholder: imagem de outra impressão
+                carta = _para_carta(
+                    dados, imagem_url=_buscar_imagem_alternativa(dados)
+                )
+                time.sleep(0.1)  # rate limit de busca da Scryfall
             encontradas[carta.nome.lower()] = carta
     # Reindexa pelo nome que foi pedido (a API pode devolver nome levemente diferente).
     resultado = {}
