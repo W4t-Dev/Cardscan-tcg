@@ -30,6 +30,11 @@ st.markdown(
     .carta-card h2 { color:#f6e27a; margin:.1rem 0 .4rem; }
     .selo { display:inline-block; padding:.15rem .6rem; border-radius:999px; font-size:.8rem;
             background:#d4af3722; border:1px solid #d4af3766; color:#f6e27a; margin-right:.35rem; }
+    /* Exemplos em linha horizontal, sem empilhar no celular */
+    .st-key-exemplos [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; gap: .45rem; }
+    .st-key-exemplos [data-testid="stColumn"] { min-width: 0; flex: 1 1 0; }
+    .st-key-exemplos .stButton > button { width: 100%; padding: .35rem .25rem;
+        font-size: .85rem; white-space: normal; line-height: 1.15; }
     </style>
     <div class="hero">
       <h1>🃏 CardScan TCG</h1>
@@ -85,16 +90,23 @@ def mostrar_erro_api(erro):
 
 aba_busca, aba_decks = st.tabs(["🔎 Buscar carta", "🃏 Decks"])
 
+def clicar_exemplo(exemplo: str):
+    """Tocar num exemplo já busca a carta, sem precisar do botão Buscar."""
+    st.session_state["nome_carta"] = exemplo
+    st.session_state["buscar_agora"] = True
+
+
 with aba_busca:
     jogo = st.selectbox("Jogo", ["Magic", "Pokémon"], key="jogo_busca")
     exemplos = ["Sol Ring", "Lightning Bolt", "Counterspell"] if jogo == "Magic" else ["Pikachu", "Charizard", "Gengar"]
-    st.caption("Sem ideia do que testar? Toque em um exemplo:")
-    cols_ex = st.columns(len(exemplos))
-    for col, ex in zip(cols_ex, exemplos):
-        if col.button(ex, key=f"ex_{jogo}_{ex}"):
-            st.session_state["nome_carta"] = ex
+    st.caption("Sem ideia do que testar? Toque em um exemplo para buscar direto:")
+    with st.container(key="exemplos"):
+        cols_ex = st.columns(len(exemplos))
+        for col, ex in zip(cols_ex, exemplos):
+            col.button(ex, key=f"ex_{jogo}_{ex}", on_click=clicar_exemplo, args=(ex,))
     nome = st.text_input("Nome da carta", placeholder="Ex.: Sol Ring ou Pikachu", key="nome_carta")
-    if st.button("Buscar") and nome:
+    buscar = st.button("Buscar") or st.session_state.pop("buscar_agora", False)
+    if buscar and nome:
         try:
             with st.spinner("Consultando a API..."):
                 carta = buscar_carta_cache(jogo, nome)
