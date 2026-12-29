@@ -362,6 +362,52 @@ def _variantes_carta_endireitada(carta_pil):
         ]
         clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
         variantes = []
+        # Recortes apertados só no nome, testados na foto real de uma
+        # Mega Darkrai ex dourada: sem o estágio à esquerda nem o PS à
+        # direita, o Tesseract saiu de "Vlege Oates" para leituras como
+        # "dega Darkrai" e "Mega Darcraio" — perto o bastante para a
+        # correção pelo catálogo acertar o nome oficial. Otsu invertido
+        # (texto claro sobre fundo escuro) foi o que melhor separou o
+        # dourado; borda branca ao redor ajuda o PSM 7.
+        apertados = [
+            ("carta apertado", 0.18, 0.72, 0.03, 0.105),
+            ("carta apertado largo", 0.20, 0.76, 0.03, 0.105),
+            ("carta apertado baixo", 0.18, 0.72, 0.035, 0.10),
+        ]
+        for rotulo, x0, x1, y0, y1 in apertados:
+            recorte = bgr[int(altura * y0):int(altura * y1),
+                          int(largura * x0):int(largura * x1)]
+            lab = cv2.cvtColor(recorte, cv2.COLOR_BGR2LAB)
+            canais_apertados = [
+                ("cinza", cv2.cvtColor(recorte, cv2.COLOR_BGR2GRAY)),
+                ("L", lab[:, :, 0]),
+            ]
+            for nome_canal, canal in canais_apertados:
+                equalizado = clahe.apply(canal)
+                _limiar, invertido = cv2.threshold(
+                    equalizado, 0, 255,
+                    cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU,
+                )
+                com_borda = cv2.copyMakeBorder(
+                    invertido, 12, 12, 12, 12,
+                    cv2.BORDER_CONSTANT, value=255,
+                )
+                variantes.append((
+                    _redimensionar(Image.fromarray(com_borda)),
+                    (7,), f"{rotulo} {nome_canal} Otsu invertido",
+                ))
+            adaptativo = cv2.adaptiveThreshold(
+                clahe.apply(lab[:, :, 1]), 255,
+                cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 10,
+            )
+            com_borda = cv2.copyMakeBorder(
+                adaptativo, 12, 12, 12, 12,
+                cv2.BORDER_CONSTANT, value=255,
+            )
+            variantes.append((
+                _redimensionar(Image.fromarray(com_borda)),
+                (7,), f"{rotulo} A adaptativo",
+            ))
         for rotulo, recorte in recortes:
             hsv = cv2.cvtColor(recorte, cv2.COLOR_BGR2HSV)
             lab = cv2.cvtColor(recorte, cv2.COLOR_BGR2LAB)

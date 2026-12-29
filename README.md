@@ -18,12 +18,18 @@ Na aba de busca, abra **“Identificar pela câmera”** e fotografe a carta (ou
 envie uma foto). O app primeiro tenta detectar a carta na foto e
 endireitá-la (OpenCV, correção de perspectiva), recorta a faixa do nome já
 na carta reta e testa canais de cor e equalização — isso ajuda em carta
-dourada/holográfica, onde o texto some no contraste comum. Sem detecção,
-usa recortes proporcionais da foto. Ele pontua o que leu e
-descarta leitura sem cara de nome. Depois confere no catálogo do jogo —
-autocomplete e busca aproximada da Scryfall para Magic, busca por trecho na
-TCGdex para Pokémon — e mostra **“Você quis dizer...?”** com nomes oficiais
-clicáveis. O campo de busca continua editável.
+dourada/holográfica, onde o texto some no contraste comum. Também testa
+recortes bem apertados só no nome, sem o estágio e o PS do lado — foi o
+que fez uma Mega Darkrai ex dourada sair de uma leitura sem sentido para
+“depa Darkrai EX”, perto o bastante. Sem detecção, usa recortes
+proporcionais da foto. Ele pontua o que leu e descarta leitura sem cara
+de nome. Depois confere no catálogo do jogo — autocomplete e busca
+aproximada da Scryfall para Magic; para Pokémon, busca por trecho na
+TCGdex e comparação com o catálogo completo em inglês (o catálogo em
+português é parcial e não tem várias cartas físicas recentes; a busca
+também cai para o inglês quando não acha em português) — e mostra
+**“Você quis dizer...?”** com nomes oficiais clicáveis. O campo de busca
+continua editável.
 
 Para ler bem: boa luz, sem brilho de sleeve e carta ocupando boa parte da
 tela (pode estar um pouco inclinada, o app endireita). Se a foto não render uma leitura confiável, o app pede outra

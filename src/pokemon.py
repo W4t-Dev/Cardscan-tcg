@@ -8,6 +8,13 @@ from src import correcao, http
 from src.carta import Carta
 
 BASE = "https://api.tcgdex.net/v2/pt-br"
+# O catálogo pt-br da TCGdex é parcial (basicamente o TCG Pocket): cartas
+# físicas recentes, como a Mega Darkrai ex, só existem no catálogo em
+# inglês. Os nomes de Pokémon são os mesmos nos dois idiomas, então o
+# inglês entra como reserva na busca e na correção do OCR.
+BASE_EN = "https://api.tcgdex.net/v2/en"
+
+_nomes_en_cache: list[str] | None = None
 
 
 def _preco(dados: dict) -> float | None:
@@ -17,8 +24,8 @@ def _preco(dados: dict) -> float | None:
         return None
 
 
-def _detalhes(card_id: str) -> Carta | None:
-    resposta = http.get(f"{BASE}/cards/{card_id}", timeout=10)
+def _detalhes(card_id: str, base: str = BASE) -> Carta | None:
+    resposta = http.get(f"{base}/cards/{card_id}", timeout=10)
     if resposta.status_code == 404:
         return None
     resposta.raise_for_status()
@@ -45,13 +52,38 @@ def _detalhes(card_id: str) -> Carta | None:
     )
 
 
+def _nomes_catalogo_en() -> list[str]:
+    """Todos os nomes oficiais em inglês, uma vez por processo.
+
+    São ~4,6 mil nomes únicos; comparar a leitura do OCR com a lista
+    inteira acerta mesmo quando a leitura vem bem torta ("depa Darkrai
+    EX" -> "Mega Darkrai ex"), coisa que a busca por trecho não faz.
+    Falha de rede devolve [] e a correção segue só com as consultas.
+    """
+    global _nomes_en_cache
+    if _nomes_en_cache is not None:
+        return _nomes_en_cache
+    try:
+        resposta = http.get(f"{BASE_EN}/cards", timeout=20)
+        if resposta.status_code != 200:
+            return []
+        nomes = {
+            item["name"] for item in resposta.json() or []
+            if isinstance(item, dict) and item.get("name")
+        }
+    except Exception:
+        return []
+    _nomes_en_cache = sorted(nomes)
+    return _nomes_en_cache
+
+
 def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
     """Nomes oficiais próximos do que o OCR leu ("Você quis dizer...?").
 
-    A TCGdex busca por trecho do nome: consultamos o nome lido, a primeira
-    palavra e o prefixo dela (se o OCR trocou o fim, o começo encontra) e
-    ordenamos os nomes retornados pela semelhança com a leitura. Qualquer
-    falha devolve o que já tiver sido encontrado.
+    Consultamos a TCGdex por trecho do nome (pt-br e inglês) e comparamos
+    a leitura com o catálogo completo em inglês por similaridade — é o
+    que salva carta dourada, cuja leitura sai perto, mas nunca exata.
+    Qualquer falha devolve o que já tiver sido encontrado.
     """
     candidatos = [c for c in (candidatos or []) if str(c).strip()][:3]
     if not candidatos:
@@ -62,10 +94,12 @@ def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
             if consulta not in consultas:
                 consultas.append(consulta)
     oficiais: list[str] = []
-    for consulta in consultas[:8]:
+    # Trecho só no pt-br (nomes traduzidos de treinador/energia); o
+    # inglês já entra inteiro pelo catálogo completo abaixo.
+    for consulta in consultas[:6]:
         try:
-            resposta = http.get(f"{BASE}/cards", params={"name": consulta},
-                                timeout=10)
+            resposta = http.get(f"{BASE}/cards",
+                                params={"name": consulta}, timeout=10)
         except Exception:
             break
         if resposta.status_code == 200:
@@ -73,17 +107,32 @@ def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
                 if isinstance(item, dict) and item.get("name"):
                     oficiais.append(item["name"])
         time.sleep(0.05)  # pausa curta entre chamadas à TCGdex
+    oficiais.extend(_nomes_catalogo_en())
     return correcao.ordenar_sugestoes(candidatos, oficiais, limite=limite)
 
 
 def buscar_carta(nome: str) -> Carta | None:
-    """Busca uma carta de Pokémon pelo nome (primeiro resultado)."""
-    resposta = http.get(f"{BASE}/cards", params={"name": nome}, timeout=10)
-    resposta.raise_for_status()
-    resultados = resposta.json()
-    if not resultados:
-        return None
-    return _detalhes(resultados[0]["id"])
+    """Busca uma carta de Pokémon pelo nome.
+
+    Primeiro o catálogo pt-br; se não achar (carta física recente pode
+    não existir lá), tenta o catálogo em inglês. Entre os resultados,
+    prefere o nome exatamente igual ao buscado.
+    """
+    for base in (BASE, BASE_EN):
+        resposta = http.get(f"{base}/cards", params={"name": nome},
+                            timeout=10)
+        resposta.raise_for_status()
+        resultados = resposta.json() or []
+        if not resultados:
+            continue
+        alvo = correcao.normalizar(nome)
+        escolhido = next(
+            (item for item in resultados
+             if correcao.normalizar(item.get("name")) == alvo),
+            resultados[0],
+        )
+        return _detalhes(escolhido["id"], base=base)
+    return None
 
 
 def buscar_varias(nomes: list[str]) -> dict[str, Carta]:

@@ -57,7 +57,7 @@ st.markdown(
 )
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def buscar_carta_cache(jogo: str, nome: str, _versao: int = 5):
+def buscar_carta_cache(jogo: str, nome: str, _versao: int = 6):
     """Busca com cache de 1h — evita repetir chamadas às APIs públicas."""
     modulo = magic if jogo == "Magic" else pokemon
     return modulo.buscar_carta(nome.strip())
@@ -70,7 +70,7 @@ def buscar_varias_cache(jogo: str, nomes: tuple, _versao: int = 5):
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def sugerir_nomes_cache(jogo: str, candidatos: tuple, _versao: int = 1):
+def sugerir_nomes_cache(jogo: str, candidatos: tuple, _versao: int = 2):
     """Correção do nome lido no catálogo do jogo (cache de 1h).
 
     Módulo antigo em cache na nuvem, sem sugerir_nomes, devolve [] e a

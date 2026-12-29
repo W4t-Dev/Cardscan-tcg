@@ -204,6 +204,10 @@ def test_detectar_carta_inclinada_e_variantes_de_canal():
     assert any("V CLAHE" in r for r in rotulos)
     assert any("L CLAHE" in r for r in rotulos)
     assert any("adaptativo" in r for r in rotulos)
+    # Recortes apertados só no nome vêm primeiro: foram os que leram a
+    # Mega Darkrai ex dourada da foto real ("depa Darkrai EX").
+    assert rotulos[0].startswith("carta apertado")
+    assert any("apertado" in r and "Otsu invertido" in r for r in rotulos)
     # Variantes da carta vêm antes dos recortes da foto inteira.
     saida = io.BytesIO()
     foto.save(saida, format="PNG")

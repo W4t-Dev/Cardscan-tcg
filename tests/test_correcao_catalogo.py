@@ -71,10 +71,11 @@ def test_magic_sugere_na_fonte_alternativa_se_scryfall_bloquear(monkeypatch):
 
 def test_pokemon_sugere_por_prefixo_na_tcgdex(monkeypatch):
     monkeypatch.setattr(pokemon.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(pokemon, "_nomes_en_cache", [])
 
     def fake_get(url, **kwargs):
         assert "api.tcgdex.net" in url
-        if kwargs["params"]["name"] == "Pika":
+        if kwargs.get("params", {}).get("name") == "Pika":
             return RespostaFalsa([
                 {"id": "x-1", "name": "Pikachu"},
                 {"id": "x-2", "name": "Pikachu V"},
@@ -86,6 +87,60 @@ def test_pokemon_sugere_por_prefixo_na_tcgdex(monkeypatch):
     sugestoes = pokemon.sugerir_nomes(["Pikachv"])
     assert sugestoes[0] == "Pikachu"
     assert "Charizard" not in sugestoes
+
+
+def test_pokemon_leitura_torta_de_carta_dourada(monkeypatch):
+    # Foto real da Mega Darkrai ex dourada: o OCR lê perto, nunca exato,
+    # e a carta nem existe no catálogo pt-br. A comparação com o
+    # catálogo completo em inglês é o que acerta o nome oficial.
+    monkeypatch.setattr(pokemon.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(pokemon, "_nomes_en_cache", None)
+    catalogo = [
+        {"id": "me05-120", "name": "Mega Darkrai ex"},
+        {"id": "x-2", "name": "Mega Dragonite ex"},
+        {"id": "x-3", "name": "Darkrai VSTAR"},
+        {"id": "x-4", "name": "Charizard"},
+    ]
+
+    def fake_get(url, **kwargs):
+        if url.endswith("/en/cards") and "params" not in kwargs:
+            return RespostaFalsa(catalogo)
+        return RespostaFalsa([])  # pt-br não tem a carta
+
+    monkeypatch.setattr(pokemon.http, "get", fake_get)
+    sugestoes = pokemon.sugerir_nomes(
+        ["fega Darkeral 0", "depa Darkrai EX gro", "Mega Darkralo 4 et"]
+    )
+    assert sugestoes[0] == "Mega Darkrai ex"
+
+
+def test_pokemon_busca_cai_para_catalogo_em_ingles(monkeypatch):
+    chamadas = []
+
+    def fake_get(url, **kwargs):
+        chamadas.append(url)
+        if "/pt-br/cards" in url:
+            return RespostaFalsa([])
+        if url.endswith("/en/cards"):
+            return RespostaFalsa([
+                {"id": "me05-048", "name": "Mega Darkrai ex"},
+                {"id": "me05-120", "name": "Mega Darkrai ex"},
+            ])
+        assert url.endswith("/en/cards/me05-048")
+        return RespostaFalsa({
+            "name": "Mega Darkrai ex",
+            "set": {"name": "Pitch Black"},
+            "rarity": "Double rare",
+            "localId": "048",
+            "category": "Pokemon",
+            "types": ["Darkness"],
+        })
+
+    monkeypatch.setattr(pokemon.http, "get", fake_get)
+    carta = pokemon.buscar_carta("Mega Darkrai ex")
+    assert carta.nome == "Mega Darkrai ex"
+    assert carta.edicao == "Pitch Black"
+    assert any("/pt-br/" in url for url in chamadas)
 
 
 def test_sugestao_sem_candidatos_nao_chama_api(monkeypatch):
