@@ -15,10 +15,16 @@ seus decks — direto do navegador, inclusive no celular.
 ## Identificar pela câmera
 
 Na aba de busca, abra **“Identificar pela câmera”** e fotografe a carta (ou
-envie uma foto). O app lê o nome com OCR (Tesseract), preenche o campo de
-busca e mostra o texto lido — é só conferir, corrigir se precisar e buscar.
-Funciona melhor com boa luz, carta reta e ocupando a maior parte da foto;
-se a leitura falhar, o campo manual continua ali.
+envie uma foto). O app tenta várias versões da faixa do nome (recortes,
+contraste, binarização e modos de leitura do Tesseract), pontua o que leu e
+descarta leitura sem cara de nome. Depois confere no catálogo do jogo —
+autocomplete e busca aproximada da Scryfall para Magic, busca por trecho na
+TCGdex para Pokémon — e mostra **“Você quis dizer...?”** com nomes oficiais
+clicáveis. O campo de busca continua editável.
+
+Para ler bem: carta reta, boa luz, sem brilho de sleeve e ocupando quase
+toda a tela. Se a foto não render uma leitura confiável, o app pede outra
+foto em vez de preencher a busca com lixo; o campo manual continua ali.
 
 ## Meus decks
 

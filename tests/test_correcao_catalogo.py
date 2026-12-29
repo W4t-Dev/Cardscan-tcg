@@ -1,0 +1,98 @@
+"""Correção do nome lido por OCR contra o catálogo (mocks, sem rede)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src import correcao, magic, pokemon
+
+
+class RespostaFalsa:
+    def __init__(self, dados, status=200):
+        self._dados, self.status_code, self.headers = dados, status, {}
+
+    def json(self):
+        return self._dados
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise Exception(f"HTTP {self.status_code}")
+
+
+def test_similaridade_e_ordenacao():
+    assert correcao.similaridade("Lightnng Bolt", "Lightning Bolt") > 0.9
+    assert correcao.similaridade("E. É a ES Pos à", "Sol Ring") < 0.52
+    sugestoes = correcao.ordenar_sugestoes(
+        ["Pikachv"], ["Charizard", "Pikachu", "Pikachu V"]
+    )
+    assert sugestoes[0] == "Pikachu"
+
+
+def test_consultas_candidato_prefixos():
+    consultas = correcao.consultas_candidato("Lightnng Bolt")
+    assert consultas[0] == "Lightnng Bolt"
+    assert "Lightnng" in consultas
+    assert "Ligh" in consultas
+
+
+def test_magic_sugere_por_autocomplete_e_fuzzy(monkeypatch):
+    monkeypatch.setattr(magic.time, "sleep", lambda *_: None)
+    chamadas = []
+
+    def fake_get(url, **kwargs):
+        chamadas.append((url, kwargs.get("params", {})))
+        if url.endswith("/cards/autocomplete"):
+            q = kwargs["params"]["q"]
+            if q == "Ligh":
+                return RespostaFalsa({"data": ["Lightning Bolt", "Lightning Helix"]})
+            return RespostaFalsa({"data": []})
+        assert url.endswith("/cards/named")
+        assert kwargs["params"] == {"fuzzy": "Lightnng Bolt"}
+        return RespostaFalsa({"name": "Lightning Bolt"})
+
+    monkeypatch.setattr(magic.http, "get", fake_get)
+    sugestoes = magic.sugerir_nomes(["Lightnng Bolt"])
+    assert sugestoes[0] == "Lightning Bolt"
+    assert any("/cards/autocomplete" in url for url, _p in chamadas)
+
+
+def test_magic_sugere_na_fonte_alternativa_se_scryfall_bloquear(monkeypatch):
+    monkeypatch.setattr(magic.time, "sleep", lambda *_: None)
+
+    def fake_get(url, **kwargs):
+        if "scryfall" in url:
+            return RespostaFalsa({}, 403)
+        return RespostaFalsa({"cards": [{"name": "Sol Ring"},
+                                         {"name": "Sol Talisman"}]})
+
+    monkeypatch.setattr(magic.http, "get", fake_get)
+    assert magic.sugerir_nomes(["Sol Rlng"])[0] == "Sol Ring"
+
+
+def test_pokemon_sugere_por_prefixo_na_tcgdex(monkeypatch):
+    monkeypatch.setattr(pokemon.time, "sleep", lambda *_: None)
+
+    def fake_get(url, **kwargs):
+        assert "api.tcgdex.net" in url
+        if kwargs["params"]["name"] == "Pika":
+            return RespostaFalsa([
+                {"id": "x-1", "name": "Pikachu"},
+                {"id": "x-2", "name": "Pikachu V"},
+                {"id": "x-3", "name": "Charizard"},
+            ])
+        return RespostaFalsa([])
+
+    monkeypatch.setattr(pokemon.http, "get", fake_get)
+    sugestoes = pokemon.sugerir_nomes(["Pikachv"])
+    assert sugestoes[0] == "Pikachu"
+    assert "Charizard" not in sugestoes
+
+
+def test_sugestao_sem_candidatos_nao_chama_api(monkeypatch):
+    def explode(*a, **k):
+        raise AssertionError("não deveria chamar a API")
+
+    monkeypatch.setattr(magic.http, "get", explode)
+    monkeypatch.setattr(pokemon.http, "get", explode)
+    assert magic.sugerir_nomes([]) == []
+    assert pokemon.sugerir_nomes([]) == []

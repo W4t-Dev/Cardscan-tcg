@@ -1,16 +1,28 @@
 """Identificação da carta pela foto: OCR do nome (Tesseract, opcional).
 
-A lógica de limpeza/extração do nome é pura e testável sem OCR instalado.
-O OCR em si usa pytesseract + binário tesseract (packages.txt no Streamlit
-Cloud); se qualquer peça faltar, ``ler_nome`` devolve indisponível com
-mensagem amigável — nunca levanta exceção para a interface.
+A leitura tenta várias versões da faixa superior da carta (recortes,
+contraste, binarização de Otsu, inversão e ampliações) e vários modos de
+segmentação do Tesseract. Cada linha recebe uma pontuação de qualidade:
+leituras sem cara de nome são descartadas em vez de preencher a busca com
+lixo. A correção para o nome oficial fica nos adaptadores de cada jogo.
 
-Limitação honesta: lê melhor com boa luz, carta reta e ocupando a maior
-parte da foto. O nome fica num campo editável para corrigir antes de buscar.
+A lógica de limpeza/pontuação é pura e testável sem OCR instalado. Se
+pytesseract, o binário tesseract ou Pillow faltarem, ``ler_nome`` devolve
+indisponível com mensagem amigável — nunca levanta para a interface.
+
+Limitação honesta: lê melhor com boa luz, carta reta, sem brilho e
+ocupando a maior parte da foto. O nome continua num campo editável.
 """
 import io
 import re
 import unicodedata
+
+QUALIDADE_MINIMA = 55
+_MENSAGEM_FOTO_RUIM = (
+    "Não consegui ler um nome confiável nessa foto. Tente de novo com a "
+    "carta reta, bem iluminada, sem brilho e ocupando quase toda a tela — "
+    "ou digite o nome."
+)
 
 # Linhas que nunca são o nome da carta (tipo, estágio, raridade etc.).
 _IGNORAR = {
@@ -20,6 +32,11 @@ _IGNORAR = {
     "sorcery", "enchantment", "encantamento", "land", "terreno",
     "planeswalker", "legendary", "lendario", "hp", "ps",
 }
+_PALAVRAS_CURTAS_OK = {
+    "a", "an", "and", "da", "das", "de", "do", "dos", "e", "em", "in",
+    "mr", "no", "o", "of", "on", "os", "the", "to", "um", "uma",
+}
+_VOGAIS = set("aeiou")
 
 
 def _sem_acento(texto):
@@ -27,6 +44,10 @@ def _sem_acento(texto):
         c for c in unicodedata.normalize("NFKD", texto)
         if not unicodedata.combining(c)
     )
+
+
+def _normalizar(texto):
+    return re.sub(r"\s+", " ", _sem_acento(str(texto or "")).lower()).strip()
 
 
 def limpar_linha(linha):
@@ -42,68 +63,218 @@ def limpar_linha(linha):
     return texto
 
 
+def pontuar_candidato(linha):
+    """Qualidade (0–100) de uma linha parecer nome de carta.
+
+    Premia proporção de letras, palavras com tamanho plausível, vogais e
+    capitalização de título. Penaliza o padrão típico do OCR perdido:
+    muitas palavras de 1–2 letras, letras repetidas e acentos isolados,
+    como em "E. É a ES Pos à" ou "eee oe e e".
+    """
+    texto = limpar_linha(linha)
+    if len(texto) < 3 or len(texto) > 45:
+        return 0
+    palavras_brutas = texto.split()
+    palavras = [re.sub(r"[^A-Za-zÀ-ÖØ-öø-ÿ'-]", "", p) for p in palavras_brutas]
+    palavras = [p.strip("-'") for p in palavras if p.strip("-'")]
+    if not palavras:
+        return 0
+    normalizadas = [_normalizar(p) for p in palavras]
+    if all(p in _IGNORAR for p in normalizadas):
+        return 0
+    if normalizadas[0] in _IGNORAR and len(palavras) > 1:
+        return 0
+
+    letras = [c for c in texto if c.isalpha()]
+    if len(letras) < 3:
+        return 0
+    proporcao_letras = len(letras) / max(len(texto), 1)
+    if proporcao_letras < 0.55:
+        return 0
+
+    tamanhos = [len(re.sub(r"[^A-Za-zÀ-ÖØ-öø-ÿ]", "", p)) for p in palavras]
+    tamanho_medio = sum(tamanhos) / len(tamanhos)
+    longas = sum(1 for t in tamanhos if t >= 3) / len(tamanhos)
+    curtas = [
+        p for p, t in zip(normalizadas, tamanhos)
+        if t <= 2 and p not in _PALAVRAS_CURTAS_OK
+    ]
+    proporcao_curtas = len(curtas) / len(palavras)
+    vogais = sum(1 for c in letras if _sem_acento(c.lower()) in _VOGAIS)
+    proporcao_vogais = vogais / len(letras)
+
+    pontos = 0.0
+    pontos += proporcao_letras * 22
+    pontos += min(tamanho_medio / 5, 1) * 25
+    pontos += longas * 20
+    if 0.22 <= proporcao_vogais <= 0.58:
+        pontos += 14
+    elif 0.12 <= proporcao_vogais <= 0.72:
+        pontos += 7
+    # Nomes costumam vir em Title Case, maiúsculas ou uma palavra só.
+    if len(palavras) == 1 or all(
+        p[:1].isupper() or _normalizar(p) in _PALAVRAS_CURTAS_OK
+        for p in palavras
+    ):
+        pontos += 10
+    pontos += min(len(letras) / 12, 1) * 9
+
+    pontos -= proporcao_curtas * 34
+    if len(palavras) >= 4 and longas < 0.5:
+        pontos -= 16
+    # "eee", "oo", palavras feitas de uma letra repetida: ruído clássico.
+    for palavra in normalizadas:
+        if len(palavra) >= 2 and len(set(palavra.replace("-", ""))) == 1:
+            pontos -= 12
+    if re.search(r"(.)\1{2,}", _normalizar(texto)):
+        pontos -= 8
+    # Acento em palavra isolada de 1 letra costuma ser símbolo mal lido.
+    if any(len(p) == 1 and _sem_acento(p) != p for p in palavras):
+        pontos -= 10
+    return max(0, min(100, round(pontos)))
+
+
 def _parece_nome(linha):
-    if len(linha) < 3 or len(linha) > 45:
-        return False
-    letras = sum(c.isalpha() for c in linha)
-    if letras < 3 or letras / max(len(linha), 1) < 0.55:
-        return False
-    palavras = _sem_acento(linha.lower()).split()
-    if palavras and all(p in _IGNORAR for p in palavras):
-        return False
-    if palavras and palavras[0] in _IGNORAR and len(palavras) > 1:
-        return False
-    return True
+    return pontuar_candidato(linha) >= QUALIDADE_MINIMA
 
 
 def candidatos_nome(texto_ocr, limite=4):
-    """Primeiras linhas plausíveis do OCR = candidatos a nome da carta.
+    """Melhores candidatos a nome, pontuados e sem lixo.
 
-    O nome fica no topo da carta (Magic e Pokémon), então as primeiras
-    linhas limpas são os melhores candidatos, na ordem lida.
+    Aceita um texto ou uma lista de textos (uma por variante/PSM). Linhas
+    repetidas em leituras diferentes ganham um pequeno bônus: consenso
+    entre variantes é sinal forte de leitura certa.
     """
-    candidatos = []
-    for linha in str(texto_ocr or "").splitlines():
-        limpa = limpar_linha(linha)
-        if limpa and _parece_nome(limpa) and limpa not in candidatos:
-            candidatos.append(limpa)
-        if len(candidatos) >= limite:
+    textos = [texto_ocr] if isinstance(texto_ocr, str) else list(texto_ocr or [])
+    por_chave = {}
+    ordem = 0
+    for texto in textos:
+        for linha in str(texto or "").splitlines():
+            limpa = limpar_linha(linha)
+            if not limpa:
+                continue
+            qualidade = pontuar_candidato(limpa)
+            if qualidade < QUALIDADE_MINIMA:
+                continue
+            chave = _normalizar(limpa)
+            if chave in por_chave:
+                por_chave[chave]["qualidade"] = min(
+                    100, por_chave[chave]["qualidade"] + 3
+                )
+            else:
+                por_chave[chave] = {
+                    "nome": limpa, "qualidade": qualidade, "ordem": ordem,
+                }
+                ordem += 1
+    ordenados = sorted(
+        por_chave.values(), key=lambda item: (-item["qualidade"], item["ordem"])
+    )
+    return [item["nome"] for item in ordenados[:limite]]
+
+
+def _limiar_otsu(imagem_cinza):
+    """Limiar de Otsu a partir do histograma (só Pillow, sem OpenCV)."""
+    histograma = imagem_cinza.histogram()
+    total = sum(histograma)
+    if not total:
+        return 128
+    soma_total = sum(i * qtd for i, qtd in enumerate(histograma))
+    soma_fundo = peso_fundo = 0
+    melhor_limiar, melhor_variancia = 128, -1.0
+    for limiar, qtd in enumerate(histograma):
+        peso_fundo += qtd
+        if not peso_fundo:
+            continue
+        peso_frente = total - peso_fundo
+        if not peso_frente:
             break
-    return candidatos
+        soma_fundo += limiar * qtd
+        media_fundo = soma_fundo / peso_fundo
+        media_frente = (soma_total - soma_fundo) / peso_frente
+        variancia = peso_fundo * peso_frente * (media_fundo - media_frente) ** 2
+        if variancia > melhor_variancia:
+            melhor_variancia, melhor_limiar = variancia, limiar
+    return melhor_limiar
+
+
+def _binarizar(imagem_cinza, inverter=False):
+    limiar = _limiar_otsu(imagem_cinza)
+    if inverter:
+        return imagem_cinza.point(lambda pixel: 0 if pixel > limiar else 255)
+    return imagem_cinza.point(lambda pixel: 255 if pixel > limiar else 0)
+
+
+def _redimensionar(imagem):
+    """Largura alvo ~1400px: amplia foto pequena 2–3x, reduz foto enorme."""
+    from PIL import Image
+
+    largura, altura = imagem.size
+    if not largura or not altura:
+        return imagem
+    escala = 1400 / largura
+    escala = max(0.45, min(escala, 3.0))
+    if abs(escala - 1) < 0.05:
+        return imagem
+    return imagem.resize(
+        (max(int(largura * escala), 1), max(int(altura * escala), 1)),
+        Image.LANCZOS,
+    )
 
 
 def _preparar_variantes(conteudo):
-    """Variantes da foto para o OCR: faixa superior e imagem inteira.
+    """Variantes da foto para o OCR: [(imagem, (psms...), rótulo), ...].
 
-    Recorta o topo (onde fica o nome), escala de cinza, contraste e
-    ampliação de imagens pequenas — só com Pillow, sem OpenCV.
+    Recortes da faixa do nome em alturas diferentes (com e sem borda),
+    contraste, binarização de Otsu, inversão e imagem inteira. As mais
+    promissoras vêm primeiro para permitir parada antecipada.
     """
-    from PIL import Image, ImageEnhance, ImageOps
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
     imagem = Image.open(io.BytesIO(conteudo))
     imagem = ImageOps.exif_transpose(imagem).convert("RGB")
     largura, altura = imagem.size
-    topo = imagem.crop((0, 0, largura, max(int(altura * 0.22), 1)))
+    recortes = [
+        ("nome 18%", (0, 0, largura, max(int(altura * 0.18), 1)), (7, 6)),
+        ("nome 13%", (0, 0, largura, max(int(altura * 0.13), 1)), (7,)),
+        ("nome sem borda", (
+            int(largura * 0.03), int(altura * 0.02),
+            int(largura * 0.97), max(int(altura * 0.20), 1),
+        ), (7, 6)),
+        ("nome 25%", (0, 0, largura, max(int(altura * 0.25), 1)), (6, 11)),
+        ("topo 35%", (0, 0, largura, max(int(altura * 0.35), 1)), (11, 6)),
+        ("foto inteira", (0, 0, largura, altura), (11,)),
+    ]
     variantes = []
-    for base in (topo, imagem):
+    for rotulo, caixa, psms in recortes:
+        base = _redimensionar(imagem.crop(caixa))
         cinza = ImageOps.autocontrast(base.convert("L"))
-        if cinza.width < 1200:
-            escala = min(1200 / max(cinza.width, 1), 3)
-            cinza = cinza.resize(
-                (int(cinza.width * escala), int(cinza.height * escala))
-            )
-        variantes.append(ImageEnhance.Sharpness(cinza).enhance(1.6))
+        cinza = ImageEnhance.Sharpness(cinza).enhance(1.8)
+        variantes.append((cinza, psms, f"{rotulo} contraste"))
+        borrada = cinza.filter(ImageFilter.GaussianBlur(radius=1.2))
+        variantes.append((_binarizar(borrada), psms, f"{rotulo} Otsu"))
+        variantes.append((_binarizar(borrada, inverter=True), psms,
+                          f"{rotulo} Otsu invertido"))
     return variantes
 
 
-def ler_nome(conteudo):
-    """OCR da foto -> {disponivel, texto, candidatos, mensagem}.
+def _idiomas(jogo):
+    jogo = _normalizar(jogo)
+    if jogo == "magic":
+        return ("eng", "eng+por")
+    if jogo.startswith("pokemon"):
+        return ("por+eng", "eng")
+    return ("eng+por", "eng")
+
+
+def ler_nome(conteudo, jogo=None):
+    """OCR da foto -> {disponivel, texto, candidatos, qualidade, mensagem}.
 
     Nunca levanta: sem pytesseract/tesseract/Pillow ou foto ilegível,
-    devolve disponivel=False e a interface cai para o campo manual.
+    devolve disponivel=False. Leitura só com lixo devolve candidatos=[]
+    e mensagem pedindo outra foto — a interface não preenche a busca.
     """
     resultado = {"disponivel": False, "texto": "", "candidatos": [],
-                 "mensagem": ""}
+                 "qualidade": 0, "mensagem": ""}
     if not conteudo:
         resultado["mensagem"] = "Nenhuma foto recebida."
         return resultado
@@ -122,34 +293,50 @@ def ler_nome(conteudo):
         )
         return resultado
 
+    idiomas = _idiomas(jogo)
     textos = []
-    for variante in variantes:
-        for lang in ("eng+por", "eng"):
-            try:
-                texto = pytesseract.image_to_string(
-                    variante, lang=lang, config="--psm 6"
-                )
+
+    def rodar(idioma):
+        for imagem, psms, _rotulo in variantes:
+            for psm in psms:
+                try:
+                    texto = pytesseract.image_to_string(
+                        imagem, lang=idioma,
+                        config=f"--oem 3 --psm {psm} "
+                               "-c preserve_interword_spaces=1",
+                    )
+                except Exception:
+                    return False  # idioma/binário indisponível: tenta o próximo
+                if texto.strip():
+                    textos.append(texto.strip())
+            # Consenso excelente já nas primeiras variantes: não precisa
+            # gastar OCR nas demais (foto de celular, rede da nuvem).
+            candidatos = candidatos_nome(textos, limite=1)
+            if candidatos and pontuar_candidato(candidatos[0]) >= 88 \
+                    and len(textos) >= 3:
                 break
-            except Exception:
-                texto = ""
-        if texto.strip():
-            textos.append(texto.strip())
-    if not textos:
+        return True
+
+    funcionou = False
+    for idioma in idiomas:
+        funcionou = rodar(idioma)
+        if funcionou and candidatos_nome(textos, limite=1):
+            break
+        if funcionou and idioma == idiomas[-1]:
+            break
+    if not funcionou and not textos:
         resultado["mensagem"] = (
-            "Não consegui ler o nome nessa foto. Tente com mais luz, "
-            "carta reta e ocupando a tela — ou digite o nome."
+            "OCR indisponível neste ambiente — digite o nome da carta."
         )
         return resultado
 
-    texto = "\n".join(textos)
+    candidatos = candidatos_nome(textos)
     resultado.update(
         disponivel=True,
-        texto=texto,
-        candidatos=candidatos_nome(texto),
+        texto="\n".join(dict.fromkeys(textos)),
+        candidatos=candidatos,
+        qualidade=pontuar_candidato(candidatos[0]) if candidatos else 0,
     )
-    if not resultado["candidatos"]:
-        resultado["mensagem"] = (
-            "Li texto na foto, mas nada que pareça o nome da carta. "
-            "Confira abaixo ou digite o nome."
-        )
+    if not candidatos:
+        resultado["mensagem"] = _MENSAGEM_FOTO_RUIM
     return resultado

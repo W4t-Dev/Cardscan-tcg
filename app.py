@@ -69,6 +69,20 @@ def buscar_varias_cache(jogo: str, nomes: tuple, _versao: int = 5):
     return modulo.buscar_varias(list(nomes))
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def sugerir_nomes_cache(jogo: str, candidatos: tuple, _versao: int = 1):
+    """Correção do nome lido no catálogo do jogo (cache de 1h).
+
+    Módulo antigo em cache na nuvem, sem sugerir_nomes, devolve [] e a
+    interface segue só com a leitura do OCR — nunca AttributeError.
+    """
+    modulo = magic if jogo == "Magic" else pokemon
+    sugerir = getattr(modulo, "sugerir_nomes", None)
+    if sugerir is None:
+        return []
+    return list(sugerir(list(candidatos)) or [])
+
+
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
 def baixar_imagem_cache(urls: tuple, _versao: int = 5):
     """Bytes da imagem baixados no servidor (cache de 24h só do sucesso).
@@ -297,17 +311,36 @@ def clicar_exemplo(exemplo: str):
     st.session_state["buscar_agora"] = True
 
 
-def _ler_foto_carta(conteudo):
+def _ler_foto_carta(conteudo, jogo=None):
     """OCR com fallback: módulo antigo em cache ou falha vira mensagem."""
     ler = getattr(ocr, "ler_nome", None)
     if ler is None:
         return {"disponivel": False, "texto": "", "candidatos": [],
                 "mensagem": "OCR indisponível no momento — digite o nome da carta."}
     try:
-        return ler(conteudo)
+        try:
+            return ler(conteudo, jogo)
+        except TypeError:  # módulo antigo em cache, sem o parâmetro jogo
+            return ler(conteudo)
     except Exception:
         return {"disponivel": False, "texto": "", "candidatos": [],
                 "mensagem": "Não consegui ler essa foto — digite o nome da carta."}
+
+
+def _usar_sugestao(nome_sugerido: str):
+    """Tocar numa sugestão preenche o campo e já busca a carta."""
+    st.session_state["nome_carta"] = nome_sugerido
+    st.session_state["buscar_agora"] = True
+
+
+def _sugestoes_ocr(jogo, candidatos):
+    """Correção no catálogo; falha de rede só significa sem sugestões."""
+    if not candidatos:
+        return []
+    try:
+        return sugerir_nomes_cache(jogo, tuple(candidatos))
+    except Exception:
+        return []
 
 
 with aba_busca:
@@ -316,9 +349,11 @@ with aba_busca:
     # --- Identificar pela câmera/foto (OCR do nome, campo editável) ---
     with st.expander("📷 Identificar pela câmera"):
         st.caption(
-            "Fotografe a carta reta, com boa luz e ocupando a tela. "
-            "Eu leio o nome e preencho o campo abaixo — confira e corrija "
-            "antes de buscar, se precisar."
+            "Fotografe a carta reta, com boa luz, sem brilho e ocupando "
+            "quase toda a tela. Eu leio o nome, confiro no catálogo do "
+            "jogo e preencho o campo abaixo — dá para corrigir antes de "
+            "buscar. Se a leitura não for confiável, peço outra foto em "
+            "vez de preencher com lixo."
         )
         foto_camera = st.camera_input("Fotografar a carta", key="foto_camera")
         foto_upload = st.file_uploader(
@@ -328,21 +363,32 @@ with aba_busca:
         foto = foto_camera or foto_upload
         if foto is not None:
             conteudo_foto = foto.getvalue()
-            marca = hashlib.sha256(conteudo_foto).hexdigest()
+            marca = hashlib.sha256(conteudo_foto).hexdigest() + jogo
             if st.session_state.get("ocr_marca") != marca:
                 with st.spinner("Lendo o nome da carta na foto..."):
-                    resultado_ocr = _ler_foto_carta(conteudo_foto)
+                    resultado_ocr = _ler_foto_carta(conteudo_foto, jogo)
                 st.session_state["ocr_marca"] = marca
                 st.session_state["ocr_resultado"] = resultado_ocr
                 if resultado_ocr.get("candidatos"):
                     st.session_state["nome_carta"] = resultado_ocr["candidatos"][0]
             resultado_ocr = st.session_state.get("ocr_resultado") or {}
-            if resultado_ocr.get("candidatos"):
+            candidatos_ocr = resultado_ocr.get("candidatos") or []
+            if candidatos_ocr:
+                sugestoes = _sugestoes_ocr(jogo, candidatos_ocr)
                 st.success(
-                    f"Li “{resultado_ocr['candidatos'][0]}” na foto — "
-                    "confira no campo Nome da carta e toque em Buscar."
+                    f"Li “{candidatos_ocr[0]}” na foto — confira no campo "
+                    "Nome da carta e toque em Buscar."
                 )
-                outros = resultado_ocr["candidatos"][1:]
+                if sugestoes:
+                    st.write("**Você quis dizer...?** Toque para buscar:")
+                    for sugestao in sugestoes:
+                        st.button(
+                            sugestao,
+                            key=f"sugestao_ocr_{jogo}_{sugestao}",
+                            on_click=_usar_sugestao,
+                            args=(sugestao,),
+                        )
+                outros = candidatos_ocr[1:]
                 if outros:
                     st.caption("Outras leituras possíveis: " + " · ".join(outros))
             elif resultado_ocr.get("mensagem"):

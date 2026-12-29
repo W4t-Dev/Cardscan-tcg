@@ -14,7 +14,7 @@ a interface avisa. Nenhum preço é inventado.
 import re
 import time
 
-from src import http
+from src import correcao, http
 from src.carta import Carta
 
 BASE = "https://api.scryfall.com"
@@ -292,6 +292,72 @@ def _buscar_alt(nome: str) -> Carta | None:
         ),
     )
     return _para_carta_alt(escolhida)
+
+
+def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
+    """Nomes oficiais próximos do que o OCR leu ("Você quis dizer...?").
+
+    Usa o autocomplete da Scryfall com o nome lido e seus prefixos, mais a
+    busca fuzzy pelo nome inteiro (que tolera letra trocada). Se a Scryfall
+    bloquear (403/429), consulta a magicthegathering.io. Qualquer falha
+    devolve o que já tiver sido encontrado — sugestão é ajuda, não erro.
+    """
+    candidatos = [c for c in (candidatos or []) if str(c).strip()][:3]
+    if not candidatos:
+        return []
+    oficiais: list[str] = []
+    bloqueado = False
+    consultas: list[str] = []
+    for candidato in candidatos:
+        for consulta in correcao.consultas_candidato(candidato):
+            if consulta not in consultas:
+                consultas.append(consulta)
+    for consulta in consultas[:8]:
+        try:
+            resposta = http.get(
+                f"{BASE}/cards/autocomplete",
+                params={"q": consulta, "include_extras": "false"},
+                timeout=10,
+            )
+        except Exception:
+            break
+        if resposta.status_code in STATUS_FALLBACK:
+            bloqueado = True
+            break
+        if resposta.status_code == 200:
+            oficiais.extend(resposta.json().get("data", []))
+        time.sleep(0.05)  # gentileza com o rate limit da Scryfall
+    if not bloqueado:
+        for candidato in candidatos:
+            try:
+                resposta = http.get(
+                    f"{BASE}/cards/named", params={"fuzzy": candidato},
+                    timeout=10,
+                )
+            except Exception:
+                break
+            if resposta.status_code in STATUS_FALLBACK:
+                bloqueado = True
+                break
+            if resposta.status_code == 200 and resposta.json().get("name"):
+                oficiais.append(resposta.json()["name"])
+            time.sleep(0.05)
+    if bloqueado:
+        for consulta in consultas[:4]:
+            try:
+                resposta = http.get(
+                    f"{BASE_ALT}/cards",
+                    params={"name": consulta, "pageSize": 20},
+                    timeout=15,
+                )
+            except Exception:
+                break
+            if resposta.status_code == 200:
+                oficiais.extend(
+                    carta.get("name", "")
+                    for carta in resposta.json().get("cards", [])
+                )
+    return correcao.ordenar_sugestoes(candidatos, oficiais, limite=limite)
 
 
 def buscar_carta(nome: str) -> Carta | None:

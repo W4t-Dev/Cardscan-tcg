@@ -4,7 +4,7 @@ Documentação: https://tcgdex.dev
 """
 import time
 
-from src import http
+from src import correcao, http
 from src.carta import Carta
 
 BASE = "https://api.tcgdex.net/v2/pt-br"
@@ -43,6 +43,37 @@ def _detalhes(card_id: str) -> Carta | None:
         tipo=dados.get("category"),
         cores=dados.get("types", []),
     )
+
+
+def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
+    """Nomes oficiais próximos do que o OCR leu ("Você quis dizer...?").
+
+    A TCGdex busca por trecho do nome: consultamos o nome lido, a primeira
+    palavra e o prefixo dela (se o OCR trocou o fim, o começo encontra) e
+    ordenamos os nomes retornados pela semelhança com a leitura. Qualquer
+    falha devolve o que já tiver sido encontrado.
+    """
+    candidatos = [c for c in (candidatos or []) if str(c).strip()][:3]
+    if not candidatos:
+        return []
+    consultas: list[str] = []
+    for candidato in candidatos:
+        for consulta in correcao.consultas_candidato(candidato):
+            if consulta not in consultas:
+                consultas.append(consulta)
+    oficiais: list[str] = []
+    for consulta in consultas[:8]:
+        try:
+            resposta = http.get(f"{BASE}/cards", params={"name": consulta},
+                                timeout=10)
+        except Exception:
+            break
+        if resposta.status_code == 200:
+            for item in resposta.json() or []:
+                if isinstance(item, dict) and item.get("name"):
+                    oficiais.append(item["name"])
+        time.sleep(0.05)  # pausa curta entre chamadas à TCGdex
+    return correcao.ordenar_sugestoes(candidatos, oficiais, limite=limite)
 
 
 def buscar_carta(nome: str) -> Carta | None:
