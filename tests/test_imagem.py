@@ -137,3 +137,21 @@ def test_pokemon_candidatas_high_low(monkeypatch):
     carta = pokemon.buscar_carta("Pikachu")
     assert carta.urls_imagem[0].endswith("/high.webp")
     assert carta.urls_imagem[1].endswith("/low.webp")
+
+
+class CartaAntiga:
+    """Objeto como o cache antigo devolvia: sem imagem_urls/urls_imagem/fonte."""
+
+    def __init__(self):
+        self.nome = "Counterspell"
+        self.imagem_url = "https://exemplo.test/counterspell.jpg"
+
+
+class CartaAntigaSemNada:
+    nome = "Sem Imagem"
+
+
+def test_urls_da_carta_tolera_objeto_antigo():
+    assert imagem.urls_da_carta(CartaAntiga()) == ["https://exemplo.test/counterspell.jpg"]
+    assert imagem.urls_da_carta(CartaAntigaSemNada()) == []
+    assert imagem.urls_da_carta(None) == []

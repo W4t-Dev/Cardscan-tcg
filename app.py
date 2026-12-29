@@ -55,20 +55,20 @@ st.markdown(
 )
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def buscar_carta_cache(jogo: str, nome: str):
+def buscar_carta_cache(jogo: str, nome: str, _versao: int = 2):
     """Busca com cache de 1h — evita repetir chamadas às APIs públicas."""
     modulo = magic if jogo == "Magic" else pokemon
     return modulo.buscar_carta(nome.strip())
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def buscar_varias_cache(jogo: str, nomes: tuple):
+def buscar_varias_cache(jogo: str, nomes: tuple, _versao: int = 2):
     modulo = magic if jogo == "Magic" else pokemon
     return modulo.buscar_varias(list(nomes))
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
-def baixar_imagem_cache(urls: tuple):
+def baixar_imagem_cache(urls: tuple, _versao: int = 2):
     """Bytes da imagem baixados no servidor (cache de 24h).
 
     Exibir st.image(bytes) evita depender de hotlink da URL externa no
@@ -78,17 +78,27 @@ def baixar_imagem_cache(urls: tuple):
 
 
 def mostrar_imagem_carta(coluna, carta):
-    """Imagem da carta via bytes; placeholder elegante se nada baixar."""
-    conteudo = baixar_imagem_cache(tuple(carta.urls_imagem)) if carta.urls_imagem else None
-    if conteudo:
-        coluna.image(conteudo, caption=carta.nome)
-    else:
-        coluna.markdown(
-            '<div class="carta-placeholder"><div class="icone">🃏</div>'
-            f'<div class="nome">{html.escape(carta.nome)}</div>'
-            '<div class="aviso">Imagem indisponível no momento</div></div>',
-            unsafe_allow_html=True,
-        )
+    """Imagem da carta via bytes; placeholder elegante se nada baixar.
+
+    Nunca derruba a página: objetos antigos vindos do cache (sem
+    imagem_urls/urls_imagem) e qualquer erro de download viram placeholder,
+    sem traceback para o visitante.
+    """
+    nome = getattr(carta, "nome", "Carta")
+    try:
+        urls = imagem.urls_da_carta(carta)
+        conteudo = baixar_imagem_cache(tuple(urls)) if urls else None
+        if conteudo:
+            coluna.image(conteudo, caption=nome)
+            return
+    except Exception:
+        pass  # cai para o placeholder abaixo
+    coluna.markdown(
+        '<div class="carta-placeholder"><div class="icone">🃏</div>'
+        f'<div class="nome">{html.escape(str(nome))}</div>'
+        '<div class="aviso">Imagem indisponível no momento</div></div>',
+        unsafe_allow_html=True,
+    )
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -163,7 +173,7 @@ with aba_busca:
                     m1.caption(f"≈ {cotacao.formatar_usd(carta.preco_usd)}")
             else:
                 m1.metric("💰 Preço de mercado", "Indisponível")
-                fonte = carta.fonte or "a fonte consultada"
+                fonte = getattr(carta, "fonte", None) or "a fonte consultada"
                 m1.caption(f"Sem preço nesta fonte ({fonte}).")
             if carta.numero:
                 m2.metric("🔢 Número", carta.numero)
@@ -285,7 +295,7 @@ with aba_decks:
             col2.caption(f"≈ {cotacao.formatar_usd(resumo['preco_total_usd'])}")
         col3.metric("Cartas identificadas", f"{len(cartas)}/{len(nomes)}")
 
-        if any(c.fonte == "magicthegathering.io" for c in cartas.values()):
+        if any(getattr(c, "fonte", None) == "magicthegathering.io" for c in cartas.values()):
             st.caption(
                 "ℹ️ A Scryfall bloqueou a consulta, então as cartas vieram da "
                 "magicthegathering.io, que não publica preços — o preço total "

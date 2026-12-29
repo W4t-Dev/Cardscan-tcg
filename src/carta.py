@@ -30,7 +30,9 @@ class Carta:
     def urls_imagem(self) -> list[str]:
         """Candidatas de imagem sem duplicatas, imagem_url primeiro."""
         urls = []
-        for url in [self.imagem_url, *self.imagem_urls]:
+        # getattr: objetos antigos vindos do cache podem não ter imagem_urls.
+        for url in [getattr(self, "imagem_url", None),
+                    *(getattr(self, "imagem_urls", None) or [])]:
             if url and url not in urls:
                 urls.append(url)
         return urls

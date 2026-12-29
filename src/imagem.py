@@ -31,6 +31,28 @@ def _parece_imagem(conteudo: bytes, content_type: str) -> bool:
     return len(conteudo) >= 12 and conteudo[:4] == b"RIFF" and conteudo[8:12] == b"WEBP"
 
 
+def urls_da_carta(carta) -> list[str]:
+    """URLs candidatas de imagem, tolerando objetos antigos em cache.
+
+    O st.cache_data pode devolver objetos Carta serializados por uma versão
+    anterior do código, sem imagem_urls/urls_imagem/fonte. getattr com
+    padrão evita AttributeError e aproveita o que o objeto antigo tiver
+    (imagem_url), sem derrubar a página.
+    """
+    urls = []
+    candidatas = []
+    try:
+        candidatas = list(getattr(carta, "urls_imagem", None) or [])
+    except Exception:
+        candidatas = []
+    for url in [getattr(carta, "imagem_url", None),
+                *(getattr(carta, "imagem_urls", None) or []),
+                *candidatas]:
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
 def baixar_imagem(urls) -> bytes | None:
     """Baixa a primeira URL candidata que responder com uma imagem válida.
 
