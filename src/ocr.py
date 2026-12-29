@@ -17,16 +17,44 @@ indisponível com mensagem amigável — nunca levanta para a interface.
 Limitação honesta: lê melhor com boa luz, carta reta, sem brilho e
 ocupando a maior parte da foto. O nome continua num campo editável.
 """
+import hashlib
 import io
 import re
 import unicodedata
 
+# Incremente a cada mudança no pipeline de leitura/correção. A versão faz
+# parte da marca guardada na sessão e da chave das sugestões: assim, após
+# um deploy, reenviar exatamente a mesma foto relê com o código novo em
+# vez de reaproveitar o resultado produzido pela versão anterior.
+VERSAO_OCR = 3
 QUALIDADE_MINIMA = 55
 _MENSAGEM_FOTO_RUIM = (
     "Não consegui ler um nome confiável nessa foto. Tente de novo com a "
     "carta reta, bem iluminada, sem brilho e ocupando quase toda a tela — "
     "ou digite o nome."
 )
+
+def marca_foto(conteudo, jogo, versao=VERSAO_OCR):
+    """Identidade do resultado guardado: foto + jogo + versão do OCR."""
+    resumo = hashlib.sha256(conteudo or b"").hexdigest()
+    return f"ocr-v{versao}:{jogo}:{resumo}"
+
+
+def obter_resultado_foto(estado, conteudo, jogo, ler, versao=VERSAO_OCR):
+    """Reaproveita a leitura só se foto, jogo e versão forem os mesmos.
+
+    ``estado`` é um dict-like (o session_state no app). Devolve
+    ``(resultado, relido)``; ``relido`` indica que ``ler`` foi chamado
+    agora, inclusive quando a mesma foto volta após uma nova versão.
+    """
+    marca = marca_foto(conteudo, jogo, versao)
+    if estado.get("ocr_marca") != marca:
+        resultado = ler(conteudo, jogo)
+        estado["ocr_marca"] = marca
+        estado["ocr_resultado"] = resultado
+        return resultado, True
+    return estado.get("ocr_resultado") or {}, False
+
 
 # Linhas que nunca são o nome da carta (tipo, estágio, raridade etc.).
 _IGNORAR = {

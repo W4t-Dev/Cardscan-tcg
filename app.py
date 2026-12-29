@@ -11,6 +11,11 @@ import streamlit.components.v1 as components
 
 from src import cotacao, deck, decks_salvos, imagem, magic, ocr, pokemon
 
+VERSAO_APP = "1.1.0"
+# Fallback numérico para o caso de o Streamlit Cloud recarregar este
+# app.py com um src.ocr antigo ainda em memória, sem a constante nova.
+VERSAO_OCR_ATUAL = getattr(ocr, "VERSAO_OCR", 3)
+
 st.set_page_config(page_title="CardScan TCG", page_icon="🃏", layout="wide")
 
 st.markdown(
@@ -70,7 +75,7 @@ def buscar_varias_cache(jogo: str, nomes: tuple, _versao: int = 5):
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def sugerir_nomes_cache(jogo: str, candidatos: tuple, _versao: int = 2):
+def sugerir_nomes_cache(jogo: str, candidatos: tuple, _versao: int = 3):
     """Correção do nome lido no catálogo do jogo (cache de 1h).
 
     Módulo antigo em cache na nuvem, sem sugerir_nomes, devolve [] e a
@@ -327,6 +332,33 @@ def _ler_foto_carta(conteudo, jogo=None):
                 "mensagem": "Não consegui ler essa foto — digite o nome da carta."}
 
 
+def _obter_resultado_foto(conteudo, jogo):
+    """Lê a foto ou reaproveita a sessão, sempre respeitando a versão.
+
+    Se src.ocr antigo estiver em memória, o fallback local monta a mesma
+    marca versionada; resultado de versão anterior nunca é reaproveitado.
+    """
+    obter = getattr(ocr, "obter_resultado_foto", None)
+    if obter is not None:
+        return obter(
+            st.session_state,
+            conteudo,
+            jogo,
+            _ler_foto_carta,
+            versao=VERSAO_OCR_ATUAL,
+        )
+    marca = (
+        f"ocr-v{VERSAO_OCR_ATUAL}:{jogo}:"
+        f"{hashlib.sha256(conteudo).hexdigest()}"
+    )
+    if st.session_state.get("ocr_marca") != marca:
+        resultado = _ler_foto_carta(conteudo, jogo)
+        st.session_state["ocr_marca"] = marca
+        st.session_state["ocr_resultado"] = resultado
+        return resultado, True
+    return st.session_state.get("ocr_resultado") or {}, False
+
+
 def _usar_sugestao(nome_sugerido: str):
     """Tocar numa sugestão preenche o campo e já busca a carta."""
     st.session_state["nome_carta"] = nome_sugerido
@@ -338,7 +370,11 @@ def _sugestoes_ocr(jogo, candidatos):
     if not candidatos:
         return []
     try:
-        return sugerir_nomes_cache(jogo, tuple(candidatos))
+        # A versão entra explicitamente na chave: sugestões derivadas de
+        # uma leitura antiga não sobrevivem a uma nova versão do OCR.
+        return sugerir_nomes_cache(
+            jogo, tuple(candidatos), _versao=VERSAO_OCR_ATUAL
+        )
     except Exception:
         return []
 
@@ -355,6 +391,7 @@ with aba_busca:
             "buscar. Se a leitura não for confiável, peço outra foto em "
             "vez de preencher com lixo."
         )
+        st.caption(f"CardScan v{VERSAO_APP} · OCR v{VERSAO_OCR_ATUAL}")
         foto_camera = st.camera_input("Fotografar a carta", key="foto_camera")
         foto_upload = st.file_uploader(
             "Ou envie uma foto da carta", type=["jpg", "jpeg", "png", "webp"],
@@ -363,15 +400,16 @@ with aba_busca:
         foto = foto_camera or foto_upload
         if foto is not None:
             conteudo_foto = foto.getvalue()
-            marca = hashlib.sha256(conteudo_foto).hexdigest() + jogo
-            if st.session_state.get("ocr_marca") != marca:
-                with st.spinner("Lendo o nome da carta na foto..."):
-                    resultado_ocr = _ler_foto_carta(conteudo_foto, jogo)
-                st.session_state["ocr_marca"] = marca
-                st.session_state["ocr_resultado"] = resultado_ocr
-                if resultado_ocr.get("candidatos"):
-                    st.session_state["nome_carta"] = resultado_ocr["candidatos"][0]
-            resultado_ocr = st.session_state.get("ocr_resultado") or {}
+            with st.spinner("Lendo o nome da carta na foto..."):
+                resultado_ocr, relido = _obter_resultado_foto(
+                    conteudo_foto, jogo
+                )
+            if relido:
+                candidatos_novos = resultado_ocr.get("candidatos") or []
+                # Não deixa no campo um nome vindo da leitura antiga.
+                st.session_state["nome_carta"] = (
+                    candidatos_novos[0] if candidatos_novos else ""
+                )
             candidatos_ocr = resultado_ocr.get("candidatos") or []
             if candidatos_ocr:
                 sugestoes = _sugestoes_ocr(jogo, candidatos_ocr)
@@ -583,3 +621,5 @@ with aba_decks:
                 "Preço (US$)": cotacao.formatar_usd(carta.preco_usd) if carta and carta.preco_usd else "—",
             })
         st.dataframe(linhas, use_container_width=True)
+
+st.caption(f"CardScan v{VERSAO_APP} · OCR v{VERSAO_OCR_ATUAL}")

@@ -213,3 +213,42 @@ def test_detectar_carta_inclinada_e_variantes_de_canal():
     foto.save(saida, format="PNG")
     todas = ocr._preparar_variantes(saida.getvalue())
     assert todas[0][2].startswith("carta ")
+
+
+def test_mesma_foto_com_versao_nova_rele_em_vez_de_usar_cache():
+    foto = b"mesmos-bytes-da-mega-darkrai"
+    estado = {}
+    chamadas = []
+
+    def ler_antigo(conteudo, jogo):
+        chamadas.append(("antigo", conteudo, jogo))
+        return {"candidatos": ["Vlege Oates"]}
+
+    def ler_novo(conteudo, jogo):
+        chamadas.append(("novo", conteudo, jogo))
+        return {"candidatos": ["depa Darkrai EX"]}
+
+    resultado, relido = ocr.obter_resultado_foto(
+        estado, foto, "Pokémon", ler_antigo, versao=2
+    )
+    assert relido is True
+    assert resultado["candidatos"] == ["Vlege Oates"]
+
+    # Mesma foto e mesma versão: reaproveita, sem chamar o OCR de novo.
+    resultado, relido = ocr.obter_resultado_foto(
+        estado, foto, "Pokémon", ler_novo, versao=2
+    )
+    assert relido is False
+    assert resultado["candidatos"] == ["Vlege Oates"]
+    assert len(chamadas) == 1
+
+    # Regressão do caso real: após deploy, a mesma foto com versão nova
+    # precisa reler; a marca antiga (só hash+jogo) prendia "Vlege Oates".
+    resultado, relido = ocr.obter_resultado_foto(
+        estado, foto, "Pokémon", ler_novo, versao=3
+    )
+    assert relido is True
+    assert resultado["candidatos"] == ["depa Darkrai EX"]
+    assert chamadas[-1] == ("novo", foto, "Pokémon")
+    assert estado["ocr_marca"] == ocr.marca_foto(foto, "Pokémon", versao=3)
+    assert ocr.marca_foto(foto, "Pokémon", versao=2) != estado["ocr_marca"]
