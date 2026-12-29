@@ -5,7 +5,7 @@ Rode com: streamlit run app.py
 import requests
 import streamlit as st
 
-from src import cotacao, deck, magic, pokemon
+from src import cotacao, deck, decks_salvos, magic, pokemon
 
 st.set_page_config(page_title="CardScan TCG", page_icon="🃏", layout="wide")
 
@@ -112,18 +112,104 @@ with aba_busca:
             st.markdown("</div>", unsafe_allow_html=True)
 
 with aba_decks:
-    jogo_deck = st.selectbox("Jogo do deck", ["Magic", "Pokémon"], key="jogo_deck")
-    exemplo = (
-        "4 Lightning Bolt\n4 Monastery Swiftspear\n20 Mountain"
-        if jogo_deck == "Magic"
-        else "4 Pikachu\n2 Charizard\n20 Energia de Fogo"
+    if "decks_salvos" not in st.session_state:
+        st.session_state["decks_salvos"] = []
+    salvos = st.session_state["decks_salvos"]
+
+    st.caption(
+        "💾 Os decks salvos ficam guardados nesta sessão/navegador. "
+        "Exporte o arquivo JSON para guardar de forma permanente e importar "
+        "em outro aparelho. Cadastro com login é uma evolução futura."
     )
+
+    # --- Meus decks salvos: abrir, excluir, exportar e importar ---
+    st.subheader("📚 Meus decks")
+    if salvos:
+        nomes_salvos = [d["nome"] for d in salvos]
+        escolhido = st.selectbox("Deck salvo", nomes_salvos, key="deck_escolhido")
+        col_abrir, col_excluir, col_exportar = st.columns(3)
+        if col_abrir.button("📂 Abrir e analisar"):
+            d = decks_salvos.encontrar(salvos, escolhido)
+            st.session_state["jogo_deck"] = d["jogo"]
+            st.session_state["lista_deck"] = d["lista"]
+            st.session_state["analisar_ao_abrir"] = True
+            st.rerun()
+        if col_excluir.button("🗑️ Excluir deck"):
+            st.session_state["decks_salvos"] = decks_salvos.remover(salvos, escolhido)
+            st.success(f'Deck "{escolhido}" excluído.')
+            st.rerun()
+        col_exportar.download_button(
+            "⬇️ Exportar decks (JSON)",
+            data=decks_salvos.exportar_json(salvos),
+            file_name="meus-decks-cardscan.json",
+            mime="application/json",
+        )
+    else:
+        st.info("Você ainda não salvou nenhum deck. Cole uma lista abaixo, dê um nome e salve.")
+
+    arquivo = st.file_uploader("Importar decks de um arquivo JSON exportado", type=["json"])
+    if arquivo is not None and st.button("📥 Importar decks do arquivo"):
+        try:
+            importados = decks_salvos.importar_json(arquivo.getvalue())
+        except decks_salvos.DeckInvalido as e:
+            st.error(str(e))
+        else:
+            resultado, adicionados, ignorados = decks_salvos.mesclar(salvos, importados)
+            st.session_state["decks_salvos"] = resultado
+            if adicionados:
+                st.success("Decks importados: " + ", ".join(adicionados))
+            if ignorados:
+                st.warning(
+                    "Ignorados por já existirem com esse nome: " + ", ".join(ignorados)
+                )
+            st.rerun()
+
+    st.divider()
+
+    # --- Editor e análise ---
+    jogo_deck = st.selectbox("Jogo do deck", ["Magic", "Pokémon"], key="jogo_deck")
+    if "lista_deck" not in st.session_state:
+        st.session_state["lista_deck"] = "4 Lightning Bolt\n4 Monastery Swiftspear\n20 Mountain"
     lista = st.text_area(
         "Cole a lista do deck (uma carta por linha, ex.: 4 Lightning Bolt)",
-        value=exemplo,
         height=220,
+        key="lista_deck",
     )
-    if st.button("Analisar deck") and lista.strip():
+
+    col_nome, col_salvar = st.columns([2, 1])
+    nome_deck = col_nome.text_input(
+        "Nome para salvar este deck", placeholder="Ex.: Meu Commander", key="nome_deck"
+    )
+    if col_salvar.button("💾 Salvar deck"):
+        try:
+            st.session_state["decks_salvos"] = decks_salvos.adicionar(
+                salvos, {"nome": nome_deck, "jogo": jogo_deck, "lista": lista}
+            )
+        except decks_salvos.DeckInvalido as e:
+            st.warning(str(e))
+            st.session_state["sobrescrever_pendente"] = nome_deck.strip()
+        else:
+            st.session_state.pop("sobrescrever_pendente", None)
+            st.success(f'Deck "{nome_deck.strip()}" salvo! Exporte o JSON para guardar de vez.')
+            st.rerun()
+    pendente = st.session_state.get("sobrescrever_pendente")
+    if pendente and decks_salvos.encontrar(salvos, pendente):
+        if st.button(f'⚠️ Sobrescrever o deck "{pendente}"'):
+            try:
+                st.session_state["decks_salvos"] = decks_salvos.adicionar(
+                    salvos,
+                    {"nome": pendente, "jogo": jogo_deck, "lista": lista},
+                    sobrescrever=True,
+                )
+            except decks_salvos.DeckInvalido as e:
+                st.error(str(e))
+            else:
+                st.session_state.pop("sobrescrever_pendente", None)
+                st.success(f'Deck "{pendente}" atualizado!')
+                st.rerun()
+
+    analisar_agora = st.button("Analisar deck") or st.session_state.pop("analisar_ao_abrir", False)
+    if analisar_agora and lista.strip():
         itens = deck.ler_lista(lista)
         nomes = [nome for _, nome in itens]
         try:

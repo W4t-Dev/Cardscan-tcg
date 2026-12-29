@@ -9,6 +9,15 @@ oficial e preço de mercado em **reais (R$)**, convertido pela cotação do dia
 
 _Link da demonstração no Streamlit Cloud: a preencher após a publicação._
 
+## Meus decks
+
+Na aba **Decks** você pode **salvar seus decks com nome** (Magic ou Pokémon),
+abrir um deck salvo para analisar preço em R$, curva de mana e cores/tipos, e
+excluir quando quiser. Os decks ficam guardados na sessão/navegador; para
+guardar de forma permanente, **exporte o arquivo JSON** (`meus-decks-cardscan.json`)
+e **importe** depois, inclusive em outro aparelho. Cadastro com login e
+sincronização na nuvem são evolução futura.
+
 ## Como funciona
 
 Cada jogo tem uma API pública com formato próprio — [TCGdex](https://tcgdex.dev)
@@ -24,6 +33,7 @@ adaptador por jogo. Assim, a interface não precisa saber de qual jogo a carta �
 - [ ] V3 — OpenCV: detectar e endireitar a carta na foto
 - [ ] V4 — Coleção pessoal em SQL com valor total
 - [x] V5 (parcial) — Aba de decks: importar lista, curva de mana, cores/tipos e preço total
+- [x] Meus decks: salvar com nome, abrir, excluir, exportar e importar em JSON
 - [ ] V6 — API em FastAPI + frente em React
 - [x] Preparação para publicação no Streamlit Cloud (cache, tratamento de erro de API, testes)
 - [ ] Publicação no Streamlit Cloud e link de demonstração
