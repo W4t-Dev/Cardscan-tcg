@@ -274,22 +274,41 @@ def _para_carta_alt(dados: dict) -> Carta:
     )
 
 
-def _buscar_alt(nome: str) -> Carta | None:
-    """Busca uma carta na magicthegathering.io, preferindo o nome exato."""
-    resposta = http.get(
-        f"{BASE_ALT}/cards", params={"name": nome, "pageSize": 20}, timeout=15
-    )
+def _buscar_alt(nome: str, numero=None, codigo=None) -> Carta | None:
+    """Busca uma carta na magicthegathering.io, preferindo o nome exato.
+
+    Com código do set e número do coletor, filtra pela edição exata;
+    se o filtro não trouxer nada, repete só pelo nome.
+    """
+    params = {"name": nome, "pageSize": 20}
+    if codigo:
+        params["set"] = str(codigo).lower()
+    if numero:
+        params["number"] = str(numero)
+    resposta = http.get(f"{BASE_ALT}/cards", params=params, timeout=15)
+    if (codigo or numero) and resposta.status_code == 200 \
+            and not resposta.json().get("cards"):
+        resposta = http.get(
+            f"{BASE_ALT}/cards",
+            params={"name": nome, "pageSize": 20}, timeout=15,
+        )
     resposta.raise_for_status()
     cartas = resposta.json().get("cards", [])
     if not cartas:
         return None
     alvo = nome.strip().lower()
-    escolhida = next(
-        (c for c in cartas if c.get("name", "").lower() == alvo),
-        next(
-            (c for c in cartas if c.get("name", "").lower().startswith(alvo)),
-            cartas[0],
-        ),
+    exatas = [c for c in cartas if c.get("name", "").lower() == alvo]
+    if numero:
+        com_numero = [
+            c for c in (exatas or cartas)
+            if str(c.get("number", "")).lstrip("0")
+            == str(numero).lstrip("0")
+        ]
+        if com_numero:
+            exatas = com_numero
+    escolhida = exatas[0] if exatas else next(
+        (c for c in cartas if c.get("name", "").lower().startswith(alvo)),
+        cartas[0],
     )
     return _para_carta_alt(escolhida)
 
@@ -360,23 +379,54 @@ def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
     return correcao.ordenar_sugestoes(candidatos, oficiais, limite=limite)
 
 
-def buscar_carta(nome: str) -> Carta | None:
-    """Busca uma carta de Magic pelo nome (aceita nome aproximado).
-
-    Se a Scryfall bloquear (403/429), cai para a magicthegathering.io.
-    """
-    resposta = http.get(f"{BASE}/cards/named", params={"fuzzy": nome}, timeout=10)
-    if resposta.status_code == 404:
-        return None
-    if resposta.status_code in STATUS_FALLBACK:
-        return _buscar_alt(nome)
-    resposta.raise_for_status()
-    dados = resposta.json()
+def _carta_da_impressao(dados: dict) -> Carta:
     if _imagem_valida(dados):
         return _para_carta(dados)
     # Impressão sem imagem utilizável (ex.: edição futura): mantém nome/preço
     # desta impressão, mas pega a imagem de outra impressão da mesma carta.
     return _para_carta(dados, imagem_urls=_buscar_imagens_alternativas(dados))
+
+
+def buscar_carta(nome: str, numero=None, total=None, codigo=None) -> Carta | None:
+    """Busca uma carta de Magic pelo nome e, se houver, pela edição.
+
+    Com código do set + número do coletor (rodapé da carta), pede a
+    impressão exata à Scryfall (/cards/{set}/{número}); só com número,
+    busca impressões do nome com esse coletor. Se a edição não bater,
+    cai para a busca pelo nome. Bloqueio 403/429 cai para a
+    magicthegathering.io, também filtrando set/número quando houver.
+    """
+    if codigo and numero:
+        resposta = http.get(
+            f"{BASE}/cards/{str(codigo).lower()}/{numero}", timeout=10
+        )
+        if resposta.status_code == 200:
+            dados = resposta.json()
+            # Confere o nome: código lido errado não pode trocar a carta.
+            if correcao.normalizar(dados.get("name")) == \
+                    correcao.normalizar(nome):
+                return _carta_da_impressao(dados)
+        elif resposta.status_code in STATUS_FALLBACK:
+            return _buscar_alt(nome, numero=numero, codigo=codigo)
+    elif numero:
+        resposta = http.get(
+            f"{BASE}/cards/search",
+            params={"q": f'!"{nome}" cn:{numero}', "unique": "prints"},
+            timeout=10,
+        )
+        if resposta.status_code == 200:
+            impressoes = resposta.json().get("data", [])
+            if impressoes:
+                return _carta_da_impressao(impressoes[0])
+        elif resposta.status_code in STATUS_FALLBACK:
+            return _buscar_alt(nome, numero=numero, codigo=codigo)
+    resposta = http.get(f"{BASE}/cards/named", params={"fuzzy": nome}, timeout=10)
+    if resposta.status_code == 404:
+        return None
+    if resposta.status_code in STATUS_FALLBACK:
+        return _buscar_alt(nome, numero=numero, codigo=codigo)
+    resposta.raise_for_status()
+    return _carta_da_impressao(resposta.json())
 
 
 def _buscar_varias_alt(nomes: list[str]) -> dict[str, Carta]:

@@ -14,8 +14,14 @@ A lógica de limpeza/pontuação é pura e testável sem OCR instalado. Se
 pytesseract, o binário tesseract ou Pillow faltarem, ``ler_nome`` devolve
 indisponível com mensagem amigável — nunca levanta para a interface.
 
+Também lê o rodapé da carta endireitada para tentar identificar a
+edição exata: número de coleção "NNN/NNN" e código da coleção no
+Pokémon; número do coletor e código do set no Magic. Número pequeno e
+dourado pode não ler — nesse caso o campo editável permite corrigir e
+a busca cai para o nome, sem inventar edição.
+
 Limitação honesta: lê melhor com boa luz, carta reta, sem brilho e
-ocupando a maior parte da foto. O nome continua num campo editável.
+ocupando a maior parte da foto. Nome e número continuam editáveis.
 """
 import hashlib
 import io
@@ -26,7 +32,7 @@ import unicodedata
 # parte da marca guardada na sessão e da chave das sugestões: assim, após
 # um deploy, reenviar exatamente a mesma foto relê com o código novo em
 # vez de reaproveitar o resultado produzido pela versão anterior.
-VERSAO_OCR = 4
+VERSAO_OCR = 5
 QUALIDADE_MINIMA = 55
 _MENSAGEM_FOTO_RUIM = (
     "Não consegui ler um nome confiável nessa foto. Tente de novo com a "
@@ -233,6 +239,163 @@ def candidatos_nome(texto_ocr, limite=4):
         por_chave.values(), key=lambda item: (-item["qualidade"], item["ordem"])
     )
     return [item["nome"] for item in ordenados[:limite]]
+
+# --- Número/edição no rodapé ---
+
+_IDIOMAS_RODAPE = {"EN", "PT", "ES", "FR", "DE", "IT", "JP", "JA", "KO", "ZH"}
+_CODIGOS_IGNORAR = _IDIOMAS_RODAPE | {
+    "HP", "PS", "EX", "GX", "VMAX", "VSTAR", "TM", "ILLUS", "GRAPHICS",
+}
+
+
+def _digitos_ocr(token):
+    """Converte confusões clássicas do OCR num token que deveria ser número."""
+    mapa = str.maketrans({
+        "O": "0", "Q": "0", "D": "0", "o": "0",
+        "I": "1", "l": "1", "|": "1", "i": "1",
+        "S": "5", "s": "5", "B": "8", "Z": "2",
+    })
+    return str(token or "").translate(mapa)
+
+
+def _codigo_plausivel(token):
+    codigo = re.sub(r"[^A-Za-z0-9]", "", str(token or "")).upper()
+    if not 2 <= len(codigo) <= 6:
+        return None
+    if codigo in _CODIGOS_IGNORAR or codigo.isdigit():
+        return None
+    if not any(c.isalpha() for c in codigo):
+        return None
+    return codigo
+
+
+def extrair_numero_colecao(textos, jogo=None):
+    """Extrai {numero, total, codigo, texto} do OCR do rodapé, ou None.
+
+    Pokémon: "120/094" (código da coleção costuma vir antes, ex. PBL).
+    Magic: número do coletor e código do set ("270" + "M21 • EN", ou
+    "M21 270"). Leituras repetidas entre variantes ganham consenso.
+    Só deve receber texto do rodapé: no corpo da carta, "110+" e
+    poder/resistência virariam número falso.
+    """
+    lista = [textos] if isinstance(textos, str) else list(textos or [])
+    jogo_norm = _normalizar(jogo)
+    achados = {}
+
+    def registrar(numero, total, codigo, texto):
+        numero = str(numero or "").lstrip("0") or "0"
+        total = (str(total).lstrip("0") or "0") if total else None
+        if not numero.isdigit() or int(numero) == 0:
+            return
+        if total and (not total.isdigit() or int(total) == 0):
+            total = None
+        # Total muito menor que o número é leitura torta do rodapé
+        # dourado ("120/004" na foto real; o certo era 120/094).
+        # Carta secreta passa do total, mas não por 30x: fica só o
+        # número, que é o que identifica a edição.
+        if total and int(numero) > int(total) * 2:
+            total = None
+        chave = (numero, total, codigo)
+        item = achados.setdefault(chave, {
+            "numero": numero, "total": total, "codigo": codigo,
+            "texto": texto, "consenso": 0,
+        })
+        item["consenso"] += 1
+
+    for texto in lista:
+        # Magic: set e coletor podem vir em linhas vizinhas, em qualquer ordem.
+        codigo_visto = None
+        m_set = re.search(
+            r"\b([A-Za-z][A-Za-z0-9]{2,4})\s*[•·.\-]\s*"
+            r"(EN|PT|ES|FR|DE|IT|JP|JA)\b", str(texto or ""), flags=re.I,
+        )
+        if m_set:
+            codigo_visto = _codigo_plausivel(m_set.group(1))
+        for linha in str(texto or "").splitlines():
+            limpa = linha.strip()
+            if not limpa:
+                continue
+            # Pokémon: NNN/NNN, tolerando O no lugar de 0 etc.
+            for m in re.finditer(
+                r"([0-9OQDlISB]{1,3})\s*/\s*([0-9OQDlISB]{1,3})", limpa
+            ):
+                numero = _digitos_ocr(m.group(1))
+                total = _digitos_ocr(m.group(2))
+                if not (numero.isdigit() and total.isdigit()):
+                    continue
+                # Código da coleção: token maiúsculo antes do número.
+                antes = limpa[:m.start()]
+                codigo = None
+                for token in reversed(re.findall(r"[A-Za-z][A-Za-z0-9]{1,5}", antes)):
+                    codigo = _codigo_plausivel(token)
+                    if codigo:
+                        break
+                registrar(numero, total, codigo,
+                          f"{numero.zfill(3)}/{total.zfill(3)}")
+            if jogo_norm == "magic":
+                # "M21 • EN" na mesma linha ou "270/274" já tratado acima;
+                # número do coletor sozinho (3-4 dígitos) + set na linha.
+                set_match = re.search(
+                    r"\b([A-Za-z][A-Za-z0-9]{2,4})\s*[•·.\-]\s*"
+                    r"(EN|PT|ES|FR|DE|IT|JP|JA)\b", limpa, flags=re.I,
+                )
+                codigo_set = _codigo_plausivel(set_match.group(1)) if set_match else None
+                if codigo_set:
+                    codigo_visto = codigo_set
+                for m in re.finditer(
+                    r"(?<![0-9A-Za-z/])([0-9]{1,4})(?![0-9/])", limpa
+                ):
+                    ano = int(m.group(1))
+                    if 1990 <= ano <= 2099:  # copyright, não é coletor
+                        continue
+                    registrar(m.group(1), None, codigo_set or codigo_visto, m.group(1))
+                # "M21 270" digitado/lido junto.
+                m = re.search(r"\b([A-Za-z][A-Za-z0-9]{2,4})\s+([0-9]{1,4})\b", limpa)
+                if m and _codigo_plausivel(m.group(1)):
+                    registrar(m.group(2), None, _codigo_plausivel(m.group(1)),
+                              m.group(2))
+    if not achados:
+        return None
+    # Consenso primeiro; com código/total vale mais que número solto.
+    melhor = max(
+        achados.values(),
+        key=lambda i: (i["consenso"], bool(i["total"]), bool(i["codigo"])),
+    )
+    return {k: melhor[k] for k in ("numero", "total", "codigo", "texto")}
+
+
+def parse_numero_edicao(texto, jogo=None):
+    """Interpreta o campo editável: "120/094", "PBL 120/094", "M21 270".
+
+    Devolve dict {numero, total, codigo} (valores podem ser None) ou
+    None se o campo estiver vazio/sem número aproveitável.
+    """
+    texto = str(texto or "").strip()
+    if not texto:
+        return None
+    achado = extrair_numero_colecao(texto, jogo=jogo or "magic")
+    if achado:
+        return {k: achado[k] for k in ("numero", "total", "codigo")}
+    # Número solto digitado à mão ("120").
+    m = re.fullmatch(r"([A-Za-z][A-Za-z0-9]{1,5})?\s*([0-9]{1,4})", texto)
+    if m:
+        return {
+            "numero": m.group(2).lstrip("0") or "0",
+            "total": None,
+            "codigo": _codigo_plausivel(m.group(1)) if m.group(1) else None,
+        }
+    return None
+
+
+def formatar_numero_edicao(info):
+    """Texto do campo editável a partir do que o OCR leu no rodapé."""
+    if not info:
+        return ""
+    numero = str(info.get("numero") or "")
+    total = info.get("total")
+    codigo = info.get("codigo")
+    base = f"{numero.zfill(3)}/{str(total).zfill(3)}" if total else numero
+    return f"{codigo} {base}" if codigo else base
 
 
 def _limiar_otsu(imagem_cinza):
@@ -491,8 +654,104 @@ def _variantes_carta_endireitada(carta_pil):
     except Exception:
         return []
 
+def _variantes_rodape_carta(carta_pil, jogo=None):
+    """Variantes do rodapé da carta endireitada (número da coleção).
 
-def _preparar_variantes(conteudo):
+    Pokémon: número e código ficam no canto inferior esquerdo, acima do
+    copyright. Magic: coletor e set também no canto inferior esquerdo.
+    Recortes apertados + canais com CLAHE/Otsu dos dois lados: o número
+    dourado pequeno é o texto mais difícil da carta.
+    """
+    try:
+        import cv2
+        import numpy as np
+        from PIL import Image
+    except Exception:
+        return []
+    try:
+        rgb = np.array(carta_pil.convert("RGB"))
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        altura, largura = bgr.shape[:2]
+        if _normalizar(jogo) == "magic":
+            recortes = [
+                ("rodape magic", 0.00, 0.48, 0.90, 0.995),
+                ("rodape magic apertado", 0.01, 0.36, 0.925, 0.99),
+            ]
+        else:
+            recortes = [
+                ("rodape pokemon", 0.02, 0.58, 0.855, 0.975),
+                ("rodape pokemon numero", 0.10, 0.50, 0.88, 0.955),
+                ("rodape pokemon apertado", 0.14, 0.44, 0.895, 0.95),
+            ]
+        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+        variantes = []
+        for rotulo, x0, x1, y0, y1 in recortes:
+            recorte = bgr[int(altura * y0):int(altura * y1),
+                          int(largura * x0):int(largura * x1)]
+            lab = cv2.cvtColor(recorte, cv2.COLOR_BGR2LAB)
+            hsv = cv2.cvtColor(recorte, cv2.COLOR_BGR2HSV)
+            canais = [
+                ("cinza", cv2.cvtColor(recorte, cv2.COLOR_BGR2GRAY)),
+                ("L", lab[:, :, 0]),
+                ("V", hsv[:, :, 2]),
+            ]
+            for nome_canal, canal in canais:
+                equalizado = clahe.apply(canal)
+                variantes.append((
+                    _redimensionar(Image.fromarray(equalizado)),
+                    (6, 7), f"{rotulo} {nome_canal} CLAHE",
+                ))
+                for inverter in (False, True):
+                    tipo = cv2.THRESH_BINARY_INV if inverter else cv2.THRESH_BINARY
+                    _limiar, binarizado = cv2.threshold(
+                        equalizado, 0, 255, tipo + cv2.THRESH_OTSU
+                    )
+                    com_borda = cv2.copyMakeBorder(
+                        binarizado, 12, 12, 12, 12,
+                        cv2.BORDER_CONSTANT, value=255,
+                    )
+                    variantes.append((
+                        _redimensionar(Image.fromarray(com_borda)),
+                        (7, 6),
+                        f"{rotulo} {nome_canal} Otsu"
+                        + (" invertido" if inverter else ""),
+                    ))
+            adaptativo = cv2.adaptiveThreshold(
+                clahe.apply(lab[:, :, 0]), 255,
+                cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 10,
+            )
+            variantes.append((
+                _redimensionar(Image.fromarray(adaptativo)),
+                (6,), f"{rotulo} adaptativo",
+            ))
+        return variantes
+    except Exception:
+        return []
+
+
+def _variantes_rodape_foto(imagem, jogo=None):
+    """Rodapé proporcional da foto, quando a carta não foi detectada."""
+    from PIL import ImageEnhance, ImageFilter, ImageOps
+
+    largura, altura = imagem.size
+    if _normalizar(jogo) == "magic":
+        caixa = (0, int(altura * 0.88), int(largura * 0.55), altura)
+    else:
+        caixa = (0, int(altura * 0.84), int(largura * 0.65),
+                 int(altura * 0.985))
+    base = _redimensionar(imagem.crop(caixa))
+    cinza = ImageOps.autocontrast(base.convert("L"))
+    cinza = ImageEnhance.Sharpness(cinza).enhance(1.8)
+    borrada = cinza.filter(ImageFilter.GaussianBlur(radius=1.2))
+    return [
+        (cinza, (6, 7), "rodape foto contraste"),
+        (_binarizar(borrada), (6, 7), "rodape foto Otsu"),
+        (_binarizar(borrada, inverter=True), (6, 7),
+         "rodape foto Otsu invertido"),
+    ]
+
+
+def _preparar_tudo(conteudo, jogo=None):
     """Variantes da foto para o OCR: [(imagem, (psms...), rótulo), ...].
 
     Recortes da faixa do nome em alturas diferentes (com e sem borda),
@@ -505,9 +764,13 @@ def _preparar_variantes(conteudo):
     imagem = ImageOps.exif_transpose(imagem).convert("RGB")
     largura, altura = imagem.size
     variantes_carta = []
+    variantes_rodape = []
     carta = detectar_carta(imagem)
     if carta is not None:
         variantes_carta = _variantes_carta_endireitada(carta)
+        variantes_rodape = _variantes_rodape_carta(carta, jogo)
+    if not variantes_rodape:
+        variantes_rodape = _variantes_rodape_foto(imagem, jogo)
     recortes = [
         ("nome 18%", (0, 0, largura, max(int(altura * 0.18), 1)), (7, 6)),
         ("nome 13%", (0, 0, largura, max(int(altura * 0.13), 1)), (7,)),
@@ -531,7 +794,12 @@ def _preparar_variantes(conteudo):
                           f"{rotulo} Otsu invertido"))
     # Carta endireitada primeiro: é a leitura mais confiável quando a
     # detecção acerta; os recortes da foto ficam como reserva.
-    return variantes_carta + variantes
+    return variantes_carta + variantes, variantes_rodape
+
+
+def _preparar_variantes(conteudo, jogo=None):
+    """Só as variantes do nome (compatível com testes/chamadas antigas)."""
+    return _preparar_tudo(conteudo, jogo)[0]
 
 
 def _idiomas(jogo):
@@ -551,7 +819,8 @@ def ler_nome(conteudo, jogo=None):
     e mensagem pedindo outra foto — a interface não preenche a busca.
     """
     resultado = {"disponivel": False, "texto": "", "candidatos": [],
-                 "qualidade": 0, "mensagem": ""}
+                 "qualidade": 0, "mensagem": "",
+                 "numero_colecao": None, "texto_rodape": ""}
     if not conteudo:
         resultado["mensagem"] = "Nenhuma foto recebida."
         return resultado
@@ -563,7 +832,7 @@ def ler_nome(conteudo, jogo=None):
         )
         return resultado
     try:
-        variantes = _preparar_variantes(conteudo)
+        variantes, variantes_rodape = _preparar_tudo(conteudo, jogo)
     except Exception:
         resultado["mensagem"] = (
             "Não consegui abrir essa foto. Tente outra ou digite o nome."
@@ -607,8 +876,33 @@ def ler_nome(conteudo, jogo=None):
         )
         return resultado
 
+    # Rodapé: número da coleção p/ edição exata. Whitelist de dígitos,
+    # barra e letras do código; falha aqui não invalida a leitura do nome.
+    textos_rodape = []
+    for imagem_rodape, psms_rodape, _rotulo in variantes_rodape:
+        for psm in psms_rodape:
+            try:
+                texto_rodape = pytesseract.image_to_string(
+                    imagem_rodape, lang=idiomas[0],
+                    config=f"--oem 3 --psm {psm} "
+                           "-c preserve_interword_spaces=1 "
+                           "-c tessedit_char_whitelist="
+                           "0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                           "abcdefghijklmnopqrstuvwxyz",
+                )
+            except Exception:
+                texto_rodape = ""
+            if texto_rodape.strip():
+                textos_rodape.append(texto_rodape.strip())
+        if extrair_numero_colecao(textos_rodape, jogo) and \
+                len(textos_rodape) >= 4:
+            break
+    numero_colecao = extrair_numero_colecao(textos_rodape, jogo)
+
     candidatos = candidatos_nome(textos)
     resultado.update(
+        numero_colecao=numero_colecao,
+        texto_rodape="\n".join(dict.fromkeys(textos_rodape)),
         disponivel=True,
         texto="\n".join(dict.fromkeys(textos)),
         candidatos=candidatos,

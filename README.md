@@ -31,6 +31,15 @@ também cai para o inglês quando não acha em português) — e mostra
 **“Você quis dizer...?”** com nomes oficiais clicáveis. O campo de busca
 continua editável.
 
+Ele também lê o **número no rodapé** da carta (120/094 no Pokémon;
+número do coletor e código do set no Magic) e usa esse número para
+buscar a **edição exata** — a Mega Darkrai ex dourada 120, não a comum
+048. Na foto real dessa carta dourada, o número 120 leu certo e o total
+saiu torto, então o app fica só com o número quando o total não faz
+sentido. O número vai para um campo editável: se não ler ou ler errado,
+dá para corrigir/digitar antes de buscar, e sem número a busca continua
+pelo nome.
+
 Para ler bem: boa luz, sem brilho de sleeve e carta ocupando boa parte da
 tela (pode estar um pouco inclinada, o app endireita). Se a foto não render uma leitura confiável, o app pede outra
 foto em vez de preencher a busca com lixo; o campo manual continua ali.
@@ -65,7 +74,7 @@ indisponível, sem inventar valor.
 - [x] Estrutura do projeto e modelo `Carta`
 - [x] V1 — Busca por nome nos dois jogos + tela Streamlit
 - [x] V2 — Foto da carta com OCR do nome (câmera do celular ou upload, campo editável)
-- [ ] V2.1 — OCR também do número da coleção
+- [x] V2.1 — OCR também do número da coleção, com busca da edição exata
 - [x] V3 — OpenCV: detectar e endireitar a carta na foto (perspectiva + canais de cor p/ carta dourada)
 - [ ] V4 — Coleção pessoal em SQL com valor total
 - [x] V5 (parcial) — Aba de decks: importar lista, curva de mana, cores/tipos e preço total

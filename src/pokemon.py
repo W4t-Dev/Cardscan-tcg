@@ -38,6 +38,12 @@ def _detalhes(card_id: str, base: str = BASE) -> Carta | None:
          f"{imagem}/high.png", f"{imagem}/low.png"]
         if imagem else []
     )
+    local_id = str(dados.get("localId", "")) or None
+    oficial = (dados.get("set", {}).get("cardCount", {}) or {}).get("official")
+    numero = (
+        f"{local_id}/{str(oficial).zfill(3)}"
+        if local_id and oficial else local_id
+    )
     return Carta(
         nome=dados["name"],
         jogo="pokemon",
@@ -46,7 +52,7 @@ def _detalhes(card_id: str, base: str = BASE) -> Carta | None:
         imagem_url=candidatas[0] if candidatas else None,
         imagem_urls=candidatas,
         preco_usd=_preco(dados),
-        numero=str(dados.get("localId", "")) or None,
+        numero=numero,
         tipo=dados.get("category"),
         cores=dados.get("types", []),
     )
@@ -111,13 +117,78 @@ def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
     return correcao.ordenar_sugestoes(candidatos, oficiais, limite=limite)
 
 
-def buscar_carta(nome: str) -> Carta | None:
-    """Busca uma carta de Pokémon pelo nome.
+def _mesmo_numero(local_id, numero) -> bool:
+    """localId "120"/"048" casa com número lido 120/48 (zeros à esquerda)."""
+    def norm(valor):
+        texto = str(valor or "").strip().upper()
+        digitos = "".join(c for c in texto if c.isdigit()).lstrip("0")
+        letras = "".join(c for c in texto if c.isalpha())
+        return (digitos or "0", letras)
+    return bool(numero) and norm(local_id) == norm(numero)
 
-    Primeiro o catálogo pt-br; se não achar (carta física recente pode
-    não existir lá), tenta o catálogo em inglês. Entre os resultados,
-    prefere o nome exatamente igual ao buscado.
+
+def escolher_impressao(resultados, nome, numero=None):
+    """Entre impressões do nome, a do número de coleção lido, se houver."""
+    alvo = correcao.normalizar(nome)
+    exatos = [
+        item for item in (resultados or [])
+        if correcao.normalizar(item.get("name")) == alvo
+    ] or list(resultados or [])
+    if numero:
+        com_numero = [
+            item for item in exatos
+            if _mesmo_numero(item.get("localId"), numero)
+        ]
+        if com_numero:
+            return com_numero
+    return exatos[:1]
+
+
+def buscar_carta(nome: str, numero=None, total=None, codigo=None) -> Carta | None:
+    """Busca uma carta de Pokémon pelo nome e, se houver, pela edição.
+
+    Com número de coleção (lido no rodapé ou digitado), procura entre
+    as impressões do nome aquela cujo localId bate — é o que separa a
+    Mega Darkrai ex dourada 120 da comum 048. Total/código desempatam
+    quando há mais de uma com o mesmo número; se nada bater, cai para
+    a busca só pelo nome. Primeiro o catálogo pt-br, depois o inglês
+    (o pt-br é parcial e não tem várias cartas físicas recentes).
     """
+    if numero:
+        candidatas = []  # (base, item)
+        for base in (BASE, BASE_EN):
+            try:
+                resposta = http.get(f"{base}/cards",
+                                    params={"name": nome}, timeout=10)
+                if resposta.status_code != 200:
+                    continue
+                resultados = resposta.json() or []
+            except Exception:
+                continue
+            for item in escolher_impressao(resultados, nome, numero):
+                if _mesmo_numero(item.get("localId"), numero):
+                    candidatas.append((base, item))
+        if candidatas:
+            if len(candidatas) == 1:
+                base, item = candidatas[0]
+                return _detalhes(item["id"], base=base)
+            # Desempate por total da coleção e código do set nos detalhes.
+            melhor, melhor_pontos = None, -1
+            for base, item in candidatas:
+                carta = _detalhes(item["id"], base=base)
+                if carta is None:
+                    continue
+                pontos = 0
+                if total and carta.numero and "/" in carta.numero:
+                    if _mesmo_numero(carta.numero.split("/")[1], total):
+                        pontos += 2
+                if codigo and str(item.get("id", "")).split("-")[0].upper() \
+                        == str(codigo).upper():
+                    pontos += 1
+                if pontos > melhor_pontos:
+                    melhor, melhor_pontos = carta, pontos
+            if melhor is not None:
+                return melhor
     for base in (BASE, BASE_EN):
         resposta = http.get(f"{base}/cards", params={"name": nome},
                             timeout=10)
@@ -125,12 +196,7 @@ def buscar_carta(nome: str) -> Carta | None:
         resultados = resposta.json() or []
         if not resultados:
             continue
-        alvo = correcao.normalizar(nome)
-        escolhido = next(
-            (item for item in resultados
-             if correcao.normalizar(item.get("name")) == alvo),
-            resultados[0],
-        )
+        escolhido = escolher_impressao(resultados, nome)[0]
         return _detalhes(escolhido["id"], base=base)
     return None
 

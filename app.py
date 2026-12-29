@@ -32,7 +32,7 @@ try:
 except Exception:
     pass
 
-VERSAO_APP = "1.1.1"
+VERSAO_APP = "1.2.0"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -84,9 +84,25 @@ st.markdown(
 )
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def buscar_carta_cache(jogo: str, nome: str, _versao: int = 6):
-    """Busca com cache de 1h — evita repetir chamadas às APIs públicas."""
+def buscar_carta_cache(jogo: str, nome: str, numero_edicao: str = "",
+                       _versao: int = 7):
+    """Busca com cache de 1h — evita repetir chamadas às APIs públicas.
+
+    Com número de edição (lido no rodapé ou digitado), pede a impressão
+    exata ao adaptador; módulo antigo em cache, sem os parâmetros novos,
+    cai para a busca só pelo nome.
+    """
     modulo = magic if jogo == "Magic" else pokemon
+    parse = getattr(ocr, "parse_numero_edicao", None)
+    info = parse(numero_edicao, jogo) if parse and numero_edicao else None
+    if info:
+        try:
+            return modulo.buscar_carta(
+                nome.strip(), numero=info.get("numero"),
+                total=info.get("total"), codigo=info.get("codigo"),
+            )
+        except TypeError:
+            pass  # adaptador antigo em memória: busca pelo nome
     return modulo.buscar_carta(nome.strip())
 
 
@@ -335,6 +351,7 @@ aba_busca, aba_decks = st.tabs(["🔎 Buscar carta", "🃏 Decks"])
 def clicar_exemplo(exemplo: str):
     """Tocar num exemplo já busca a carta, sem precisar do botão Buscar."""
     st.session_state["nome_carta"] = exemplo
+    st.session_state["numero_edicao"] = ""
     st.session_state["buscar_agora"] = True
 
 
@@ -408,10 +425,12 @@ with aba_busca:
     with st.expander("📷 Identificar pela câmera"):
         st.caption(
             "Fotografe a carta reta, com boa luz, sem brilho e ocupando "
-            "quase toda a tela. Eu leio o nome, confiro no catálogo do "
-            "jogo e preencho o campo abaixo — dá para corrigir antes de "
-            "buscar. Se a leitura não for confiável, peço outra foto em "
-            "vez de preencher com lixo."
+            "quase toda a tela. Eu leio o nome e o número no rodapé, "
+            "confiro no catálogo do jogo e preencho os campos abaixo — "
+            "dá para corrigir antes de buscar. Com o número, procuro a "
+            "edição exata (a dourada, não a comum); se ele não ler, "
+            "busco pelo nome. Se a leitura não for confiável, peço "
+            "outra foto em vez de preencher com lixo."
         )
         st.caption(f"CardScan v{VERSAO_APP} · OCR v{VERSAO_OCR_ATUAL}")
         foto_camera = st.camera_input("Fotografar a carta", key="foto_camera")
@@ -438,9 +457,14 @@ with aba_busca:
                 )
             if relido:
                 candidatos_novos = resultado_ocr.get("candidatos") or []
-                # Não deixa no campo um nome vindo da leitura antiga.
+                # Não deixa nos campos nome/número da leitura antiga.
                 st.session_state["nome_carta"] = (
                     candidatos_novos[0] if candidatos_novos else ""
+                )
+                formatar = getattr(ocr, "formatar_numero_edicao", None)
+                st.session_state["numero_edicao"] = (
+                    formatar(resultado_ocr.get("numero_colecao"))
+                    if formatar else ""
                 )
             candidatos_ocr = resultado_ocr.get("candidatos") or []
             if candidatos_ocr:
@@ -463,9 +487,25 @@ with aba_busca:
                     st.caption("Outras leituras possíveis: " + " · ".join(outros))
             elif resultado_ocr.get("mensagem"):
                 st.warning(resultado_ocr["mensagem"])
-            if resultado_ocr.get("texto"):
+            numero_lido = resultado_ocr.get("numero_colecao")
+            if numero_lido:
+                st.caption(
+                    "🔢 Número lido no rodapé: "
+                    + st.session_state.get("numero_edicao", "")
+                    + " — confira no campo abaixo; com ele, busco a "
+                    "edição exata."
+                )
+            elif candidatos_ocr:
+                st.caption(
+                    "Não li o número no rodapé — se quiser a edição "
+                    "exata, digite no campo Número da edição abaixo."
+                )
+            if resultado_ocr.get("texto") or resultado_ocr.get("texto_rodape"):
                 with st.expander("Texto lido na foto"):
-                    st.caption(resultado_ocr["texto"])
+                    if resultado_ocr.get("texto"):
+                        st.caption(resultado_ocr["texto"])
+                    if resultado_ocr.get("texto_rodape"):
+                        st.caption("Rodapé: " + resultado_ocr["texto_rodape"])
 
     exemplos = ["Sol Ring", "Lightning Bolt", "Counterspell"] if jogo == "Magic" else ["Pikachu", "Charizard", "Gengar"]
     st.caption("Sem ideia do que testar? Toque em um exemplo para buscar direto:")
@@ -474,11 +514,18 @@ with aba_busca:
         for col, ex in zip(cols_ex, exemplos):
             col.button(ex, key=f"ex_{jogo}_{ex}", on_click=clicar_exemplo, args=(ex,))
     nome = st.text_input("Nome da carta", placeholder="Ex.: Sol Ring ou Pikachu", key="nome_carta")
+    numero_edicao = st.text_input(
+        "Número da edição (opcional)",
+        placeholder="Ex.: 120/094 no Pokémon ou M21 270 no Magic",
+        key="numero_edicao",
+        help="Número no rodapé da carta. Com ele, a busca tenta a "
+             "impressão exata em vez da versão mais comum.",
+    )
     buscar = st.button("Buscar") or st.session_state.pop("buscar_agora", False)
     if buscar and nome:
         try:
             with st.spinner("Consultando a API..."):
-                carta = buscar_carta_cache(jogo, nome)
+                carta = buscar_carta_cache(jogo, nome, numero_edicao or "")
         except requests.RequestException as erro:
             carta = "erro"
             mostrar_erro_api(erro)
@@ -503,6 +550,18 @@ with aba_busca:
                 m1.caption(f"Sem preço nesta fonte ({fonte}).")
             if carta.numero:
                 m2.metric("🔢 Número", carta.numero)
+            # Aviso discreto se a edição pedida não foi a encontrada.
+            parse = getattr(ocr, "parse_numero_edicao", None)
+            info_pedida = parse(numero_edicao, jogo) if parse else None
+            if info_pedida and carta.numero:
+                numero_carta = str(carta.numero).split("/")[0]
+                if numero_carta.lstrip("0") != \
+                        str(info_pedida.get("numero", "")).lstrip("0"):
+                    col_dados.caption(
+                        "ℹ️ Não achei a edição "
+                        f"{numero_edicao} no catálogo; mostrei a versão "
+                        "encontrada pelo nome."
+                    )
             st.markdown("</div>", unsafe_allow_html=True)
 
 with aba_decks:
