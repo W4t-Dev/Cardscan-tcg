@@ -11,6 +11,7 @@ na API pública magicthegathering.io, que identifica a carta (nome, edição,
 raridade, tipo, número, imagem), mas NÃO tem preço — preco_usd fica None e
 a interface avisa. Nenhum preço é inventado.
 """
+import re
 import time
 
 from src import http
@@ -71,6 +72,88 @@ def _imagem_valida(dados: dict) -> str | None:
     return urls[0] if urls else None
 
 
+def _urls_endpoint_imagem(dados: dict) -> list[str]:
+    """Endpoint de imagem da API Scryfall (reserva após cards.scryfall.io).
+
+    O domínio de imagens pode responder 403 para IPs compartilhados da
+    nuvem; o endpoint api.scryfall.com/cards/{id}?format=image é outra rota.
+    Em impressão placeholder/missing ele devolveria a imagem genérica, então
+    só entra quando o status é utilizável ou desconhecido.
+    """
+    status = dados.get("image_status")
+    if status and status not in _STATUS_IMAGEM_OK:
+        return []
+    carta_id = dados.get("id")
+    if not carta_id:
+        return []
+    return [
+        f"{BASE}/cards/{carta_id}?format=image&version=normal",
+        f"{BASE}/cards/{carta_id}?format=image&version=large",
+    ]
+
+
+def _urls_gatherer(dados: dict) -> list[str]:
+    """URLs Gatherer/Wizards de uma carta da magicthegathering.io.
+
+    Prefere a URL https montada do multiverseid; a imageUrl original (http)
+    entra convertida para https como candidata seguinte.
+    """
+    urls = []
+    multiverseid = dados.get("multiverseid")
+    imagem = dados.get("imageUrl") or ""
+    if not multiverseid and imagem:
+        achado = re.search(r"multiverseid=(\d+)", imagem)
+        multiverseid = achado.group(1) if achado else None
+    if multiverseid:
+        urls.append(
+            "https://gatherer.wizards.com/Handlers/Image.ashx"
+            f"?multiverseid={multiverseid}&type=card"
+        )
+    if imagem:
+        if imagem.startswith("http://"):
+            imagem = "https://" + imagem[len("http://"):]
+        if imagem not in urls:
+            urls.append(imagem)
+    return urls
+
+
+def buscar_imagens_gatherer(nome: str) -> list[str]:
+    """URLs Gatherer da carta (última reserva de imagem de Magic).
+
+    Consulta a magicthegathering.io pelo nome, preferindo nome exato com
+    imagem. Qualquer falha devolve []: a interface mostra o placeholder.
+    Chamado só quando as URLs da Scryfall e o endpoint de imagem falham,
+    para não gastar uma chamada extra em toda busca.
+    """
+    try:
+        resposta = http.get(
+            f"{BASE_ALT}/cards", params={"name": nome, "pageSize": 20}, timeout=15
+        )
+        if resposta.status_code != 200:
+            return []
+        cartas = resposta.json().get("cards", [])
+    except Exception:
+        return []
+    alvo = nome.strip().lower()
+    ordenadas = sorted(
+        cartas,
+        key=lambda c: (
+            0 if c.get("name", "").lower() == alvo else 1,
+            0 if _urls_gatherer(c) else 1,
+        ),
+    )
+    for carta in ordenadas:
+        if carta.get("name", "").lower() == alvo:
+            urls = _urls_gatherer(carta)
+            if urls:
+                return urls
+    for carta in ordenadas:
+        urls = _urls_gatherer(carta)
+        if urls:
+            return urls
+    return []
+
+
 def _buscar_imagens_alternativas(dados: dict) -> list[str]:
     """URLs de imagem de outras impressões da mesma carta (highres primeiro).
 
@@ -123,7 +206,11 @@ def _buscar_imagem_alternativa(dados: dict) -> str | None:
 def _para_carta(dados: dict, imagem_urls: list[str] | None = None) -> Carta:
     # imagem_urls explícitas (de outra impressão) têm prioridade; senão, as
     # candidatas da própria impressão, se utilizáveis.
-    urls = imagem_urls if imagem_urls is not None else _imagens_validas(dados)
+    urls = list(imagem_urls if imagem_urls is not None else _imagens_validas(dados))
+    # Reservas após cards.scryfall.io: endpoint de imagem da própria API.
+    for url in _urls_endpoint_imagem(dados):
+        if url not in urls:
+            urls.append(url)
     imagem = urls[0] if urls else None
 
     preco = dados.get("prices", {}).get("usd")
@@ -146,9 +233,8 @@ def _para_carta(dados: dict, imagem_urls: list[str] | None = None) -> Carta:
 
 def _para_carta_alt(dados: dict) -> Carta:
     """Converte uma carta da magicthegathering.io (sem preço) p/ o modelo único."""
-    imagem = dados.get("imageUrl")
-    if imagem and imagem.startswith("http://"):
-        imagem = "https://" + imagem[len("http://"):]
+    urls_imagem = _urls_gatherer(dados)
+    imagem = urls_imagem[0] if urls_imagem else None
     legalidades = {
         item.get("format", "").lower(): item.get("legality", "").lower()
         for item in dados.get("legalities", [])
@@ -160,7 +246,7 @@ def _para_carta_alt(dados: dict) -> Carta:
         edicao=dados.get("setName") or dados.get("set", ""),
         raridade=(dados.get("rarity") or "").lower(),
         imagem_url=imagem,
-        imagem_urls=[imagem] if imagem else [],
+        imagem_urls=urls_imagem,
         preco_usd=None,  # a fonte alternativa não publica preços
         numero=str(dados["number"]) if dados.get("number") is not None else None,
         tipo=dados.get("type"),

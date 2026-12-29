@@ -55,20 +55,20 @@ st.markdown(
 )
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def buscar_carta_cache(jogo: str, nome: str, _versao: int = 2):
+def buscar_carta_cache(jogo: str, nome: str, _versao: int = 3):
     """Busca com cache de 1h — evita repetir chamadas às APIs públicas."""
     modulo = magic if jogo == "Magic" else pokemon
     return modulo.buscar_carta(nome.strip())
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def buscar_varias_cache(jogo: str, nomes: tuple, _versao: int = 2):
+def buscar_varias_cache(jogo: str, nomes: tuple, _versao: int = 3):
     modulo = magic if jogo == "Magic" else pokemon
     return modulo.buscar_varias(list(nomes))
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
-def baixar_imagem_cache(urls: tuple, _versao: int = 2):
+def baixar_imagem_cache(urls: tuple, _versao: int = 3):
     """Bytes da imagem baixados no servidor (cache de 24h).
 
     Exibir st.image(bytes) evita depender de hotlink da URL externa no
@@ -88,6 +88,14 @@ def mostrar_imagem_carta(coluna, carta):
     try:
         urls = imagem.urls_da_carta(carta)
         conteudo = baixar_imagem_cache(tuple(urls)) if urls else None
+        if not conteudo and getattr(carta, "jogo", None) == "magic":
+            # Última reserva: Gatherer/Wizards via magicthegathering.io,
+            # consultado só quando Scryfall (CDN + endpoint) não entregou.
+            urls_gatherer = [
+                u for u in magic.buscar_imagens_gatherer(str(nome)) if u not in urls
+            ]
+            if urls_gatherer:
+                conteudo = baixar_imagem_cache(tuple(urls_gatherer))
         if conteudo:
             coluna.image(conteudo, caption=nome)
             return
