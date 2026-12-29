@@ -20,6 +20,7 @@ class Carta:
     custo_mana: float | None = None  # valor de mana (Magic), p/ curva de mana
     cores: list[str] = field(default_factory=list)
     legalidades: dict = field(default_factory=dict)  # formato -> status (Magic)
+    fonte: str | None = None  # API de origem, ex.: "Scryfall" / "magicthegathering.io"
 
     def __str__(self) -> str:
         preco = f"US$ {self.preco_usd:.2f}" if self.preco_usd else "preço indisponível"

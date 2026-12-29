@@ -28,6 +28,12 @@ para Pokémon e [Scryfall](https://scryfall.com/docs/api) para Magic. O projeto
 converte as respostas das duas para um formato único (`src/carta.py`), com um
 adaptador por jogo. Assim, a interface não precisa saber de qual jogo a carta é.
 
+Se a Scryfall bloquear a consulta (HTTP 403/429, comum em IPs compartilhados
+de nuvem), o adaptador de Magic cai automaticamente para a API pública
+[magicthegathering.io](https://docs.magicthegathering.io/), que identifica a
+carta mas não publica preços — nesse caso a interface mostra o preço como
+indisponível, sem inventar valor.
+
 ## Roadmap
 
 - [x] Estrutura do projeto e modelo `Carta`

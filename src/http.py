@@ -1,7 +1,8 @@
 """Cliente HTTP compartilhado: headers válidos e retry com backoff.
 
-A Scryfall exige um User-Agent identificável (ASCII) e pede no máximo
-~10 requisições/segundo. Em 429/5xx ou erro de conexão, tentamos de novo
+A Scryfall exige um User-Agent identificável (ASCII), recomenda o Accept
+abaixo (o filtro de tráfego dela barra alguns clientes sem ele) e pede no
+máximo ~10 requisições/segundo. Em 429/5xx ou erro de conexão, tentamos de novo
 com pausa curta antes de desistir.
 """
 import time
@@ -10,7 +11,7 @@ import requests
 
 HEADERS = {
     "User-Agent": "CardScanTCG/1.0 (+https://github.com/W4t-Dev/Cardscan-tcg)",
-    "Accept": "application/json",
+    "Accept": "application/json;q=0.9,*/*;q=0.8",
 }
 
 TENTATIVAS = 3

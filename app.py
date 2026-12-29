@@ -117,6 +117,10 @@ with aba_busca:
                 m1.metric("💰 Preço de mercado", preco_principal(carta.preco_usd))
                 if COTACAO:
                     m1.caption(f"≈ {cotacao.formatar_usd(carta.preco_usd)}")
+            else:
+                m1.metric("💰 Preço de mercado", "Indisponível")
+                fonte = carta.fonte or "a fonte consultada"
+                m1.caption(f"Sem preço nesta fonte ({fonte}).")
             if carta.numero:
                 m2.metric("🔢 Número", carta.numero)
             st.markdown("</div>", unsafe_allow_html=True)
@@ -237,6 +241,12 @@ with aba_decks:
             col2.caption(f"≈ {cotacao.formatar_usd(resumo['preco_total_usd'])}")
         col3.metric("Cartas identificadas", f"{len(cartas)}/{len(nomes)}")
 
+        if any(c.fonte == "magicthegathering.io" for c in cartas.values()):
+            st.caption(
+                "ℹ️ A Scryfall bloqueou a consulta, então as cartas vieram da "
+                "magicthegathering.io, que não publica preços — o preço total "
+                "pode estar incompleto."
+            )
         if resumo["nao_encontradas"]:
             st.warning("Não encontradas: " + ", ".join(resumo["nao_encontradas"]))
 
