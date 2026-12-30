@@ -192,3 +192,27 @@ def test_pokemon_numero_solto_sem_barra_como_reserva():
 def test_magic_coletor_um_com_codigo_do_set_vale():
     info = ocr.extrair_numero_colecao(["1\nM21 • EN"], "Magic")
     assert info["numero"] == "1" and info["codigo"] == "M21"
+
+
+# --- Regressão: 2ª rodada de cartas aleatórias (29/12/2026) ---
+
+def test_pokemon_numero_solto_sem_codigo_e_ruido():
+    # Hitmonlee/Crustle antigos: rodapé leu "148"/"64" de ruído e a
+    # busca foi para a edição errada em silêncio. Sem barra e sem
+    # código, não é número de coleção.
+    assert ocr.extrair_numero_colecao(["148"], "Pokémon") is None
+    assert ocr.extrair_numero_colecao(
+        ["retreat", "en 64 Sado", "B2012Poktmon"], "Pokémon") is None
+    # Com código junto continua valendo como reserva.
+    assert ocr.extrair_numero_colecao(
+        ["PBL 120"], "Pokémon")["numero"] == "120"
+    # Digitado à mão continua valendo.
+    assert ocr.parse_numero_edicao("120", "Pokémon")["numero"] == "120"
+
+
+def test_magic_raridade_colada_no_coletor():
+    # Deflecting Swat full-art: rodapé leu "R0698" certinho, mas o
+    # coletor colado na raridade era rejeitado e a edição se perdia.
+    info = ocr.extrair_numero_colecao(
+        ["R0698", "CMMENGREGSTAPLES", "R0698"], "Magic")
+    assert info["numero"] == "698"

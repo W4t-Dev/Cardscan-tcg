@@ -32,7 +32,7 @@ import unicodedata
 # parte da marca guardada na sessão e da chave das sugestões: assim, após
 # um deploy, reenviar exatamente a mesma foto relê com o código novo em
 # vez de reaproveitar o resultado produzido pela versão anterior.
-VERSAO_OCR = 7
+VERSAO_OCR = 8
 QUALIDADE_MINIMA = 55
 _MENSAGEM_FOTO_RUIM = (
     "Não consegui ler um nome confiável nessa foto. Tente de novo com a "
@@ -372,12 +372,20 @@ def _melhor_numero_colecao(textos, jogo=None):
                           com_barra=True)
             if jogo_norm.startswith("pokemon"):
                 # Reserva: número solto de 2-3 dígitos quando a barra
-                # não leu ("120" sem o "/094"). Vale menos que a forma
-                # com barra e 1 dígito solto nem entra (ruído).
+                # não leu, mas só com código da coleção junto
+                # ("PBL 120"). Número Pokémon impresso quase sempre
+                # vem "NNN/NNN"; solto sem código é ruído do rodapé
+                # (teste aleatório: "148" e "64" de cartas antigas
+                # viraram edição errada em silêncio). Sem número, a
+                # busca pelo nome mostra a carta — melhor que a
+                # edição errada.
                 for m in re.finditer(
-                    r"(?<![0-9A-Za-z/])([0-9]{2,3})(?![0-9/])", limpa
+                    r"\b([A-Za-z][A-Za-z0-9]{1,5})\s+([0-9]{2,3})"
+                    r"(?![0-9/])", limpa
                 ):
-                    registrar(m.group(1), None, None, m.group(1))
+                    codigo = _codigo_plausivel(m.group(1))
+                    if codigo:
+                        registrar(m.group(2), None, codigo, m.group(2))
             if jogo_norm == "magic":
                 # "M21 • EN" na mesma linha ou "270/274" já tratado acima;
                 # número do coletor sozinho (3-4 dígitos) + set na linha.
@@ -400,6 +408,13 @@ def _melhor_numero_colecao(textos, jogo=None):
                 if m and _codigo_plausivel(m.group(1)):
                     registrar(m.group(2), None, _codigo_plausivel(m.group(1)),
                               m.group(2))
+                # Raridade colada no coletor ("R0698" da Deflecting
+                # Swat full-art, teste aleatório): a letra é a
+                # raridade (C/U/R/M) e o número vem com zero à
+                # esquerda. Sem isso a edição exata se perdia mesmo
+                # com o rodapé lido certo.
+                for m in re.finditer(r"\b[CURM](0[0-9]{3})\b", limpa):
+                    registrar(m.group(1), None, codigo_visto, m.group(1))
     if not achados:
         return None
     # Pontuação da forma da leitura + consenso entre variantes.

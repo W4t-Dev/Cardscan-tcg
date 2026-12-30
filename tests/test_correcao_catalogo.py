@@ -64,6 +64,8 @@ def test_magic_sugere_por_autocomplete_e_fuzzy(monkeypatch):
             if q == "Ligh":
                 return RespostaFalsa({"data": ["Lightning Bolt", "Lightning Helix"]})
             return RespostaFalsa({"data": []})
+        if url.endswith("/cards/search"):
+            return RespostaFalsa({"data": []})
         assert url.endswith("/cards/named")
         assert kwargs["params"] == {"fuzzy": "Lightnng Bolt"}
         return RespostaFalsa({"name": "Lightning Bolt"})
@@ -180,3 +182,22 @@ def test_nome_sem_sufixo_ex_sugere_nome_oficial_completo():
         ["Darkrai", "Mega Darkrai ex", "Mega Gyarados ex", "Darkrai V"],
     )
     assert sugestoes[0] == "Mega Darkrai ex"
+
+
+def test_magic_sugere_por_busca_de_palavra(monkeypatch):
+    # Leitura "Icher Ghoul": o autocomplete de "Ghoul" corta em 20
+    # nomes e não traz "Sepulcher Ghoul"; a busca name:ghoul traz.
+    monkeypatch.setattr(magic.time, "sleep", lambda *_: None)
+
+    def fake_get(url, **kwargs):
+        if url.endswith("/cards/autocomplete"):
+            return RespostaFalsa({"data": ["Ashen Ghoul", "Barrow Ghoul"]})
+        if url.endswith("/cards/search"):
+            assert "name:ghoul" in kwargs["params"]["q"]
+            return RespostaFalsa({"data": [
+                {"name": "Ashen Ghoul"}, {"name": "Sepulcher Ghoul"},
+                {"name": "Barrow Ghoul"}]})
+        return RespostaFalsa({}, 404)
+
+    monkeypatch.setattr(magic.http, "get", fake_get)
+    assert magic.sugerir_nomes(["Icher Ghoul"])[0] == "Sepulcher Ghoul"

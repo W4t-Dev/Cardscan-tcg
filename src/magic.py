@@ -347,6 +347,39 @@ def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
             oficiais.extend(resposta.json().get("data", []))
         time.sleep(0.05)  # gentileza com o rate limit da Scryfall
     if not bloqueado:
+        # Busca por palavra do nome: o autocomplete só devolve 20
+        # nomes e corta a lista antes da carta certa ("Ghoul" não
+        # trazia "Sepulcher Ghoul" para a leitura "Icher Ghoul",
+        # teste aleatório). A busca name: traz todas com a palavra.
+        palavras_busca = []
+        for candidato in candidatos[:2]:
+            palavras = [p for p in correcao.normalizar(candidato).split()
+                        if len(p) >= 4]
+            # Última palavra primeiro: é a que costuma sobreviver
+            # quando o OCR come o começo do nome ("Icher Ghoul").
+            for palavra in (palavras[-1:] + [max(palavras, key=len)]
+                            if palavras else []):
+                if palavra not in palavras_busca:
+                    palavras_busca.append(palavra)
+        for palavra in palavras_busca[:3]:
+            try:
+                resposta = http.get(
+                    f"{BASE}/cards/search",
+                    params={"q": f"name:{palavra} unique:cards"},
+                    timeout=10,
+                )
+            except Exception:
+                break
+            if resposta.status_code in STATUS_FALLBACK:
+                bloqueado = True
+                break
+            if resposta.status_code == 200:
+                oficiais.extend(
+                    carta.get("name", "")
+                    for carta in resposta.json().get("data", [])
+                )
+            time.sleep(0.05)
+    if not bloqueado:
         for candidato in candidatos:
             try:
                 resposta = http.get(
