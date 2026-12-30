@@ -151,3 +151,14 @@ def test_sugestao_sem_candidatos_nao_chama_api(monkeypatch):
     monkeypatch.setattr(pokemon.http, "get", explode)
     assert magic.sugerir_nomes([]) == []
     assert pokemon.sugerir_nomes([]) == []
+
+
+def test_nome_sem_sufixo_ex_sugere_nome_oficial_completo():
+    # Print real: OCR leu "Mega Darkrai" sem o "ex".
+    from src import correcao
+
+    sugestoes = correcao.ordenar_sugestoes(
+        ["Mega Darkrai"],
+        ["Darkrai", "Mega Darkrai ex", "Mega Gyarados ex", "Darkrai V"],
+    )
+    assert sugestoes[0] == "Mega Darkrai ex"

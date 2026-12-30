@@ -159,3 +159,36 @@ def test_magic_codigo_errado_nao_troca_a_carta(monkeypatch):
     carta = magic.buscar_carta("Lightning Bolt", numero="42", codigo="STA")
     assert carta.nome == "Lightning Bolt"
     assert carta.edicao == "Bloomburrow"
+
+
+# --- Regressão: número "1" da nuvem e busca manual que falhava ---
+
+def test_um_digito_solto_e_ruido_nao_numero():
+    # Print real: rodapé da Mega Darkrai ex leu "1" no lugar de 120.
+    assert ocr.extrair_numero_colecao(["1"], "Pokémon") is None
+    assert ocr.extrair_numero_colecao(["1", "x2", "Fraqueza 1"], "Magic") is None
+    # Digitado à mão continua valendo (campo editável é do usuário).
+    assert ocr.parse_numero_edicao("1", "Magic")["numero"] == "1"
+
+
+def test_leituras_parciais_nao_derrubam_numero_completo():
+    textos = ["1", "12", "CCE120/000o", "CCH 120/086", "ote 120/0asY"]
+    info = ocr.extrair_numero_colecao(textos, "Pokémon")
+    assert info["numero"] == "120"
+    # Código lido uma vez só é ruído e não polui o campo.
+    assert info["codigo"] is None
+
+
+def test_barra_vence_numero_solto_repetido():
+    textos = ["27", "27", "27", "120/004"]
+    assert ocr.extrair_numero_colecao(textos, "Pokémon")["numero"] == "120"
+
+
+def test_pokemon_numero_solto_sem_barra_como_reserva():
+    info = ocr.extrair_numero_colecao(["PBL 120"], "Pokémon")
+    assert info["numero"] == "120"
+
+
+def test_magic_coletor_um_com_codigo_do_set_vale():
+    info = ocr.extrair_numero_colecao(["1\nM21 • EN"], "Magic")
+    assert info["numero"] == "1" and info["codigo"] == "M21"

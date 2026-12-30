@@ -396,30 +396,39 @@ def buscar_carta(nome: str, numero=None, total=None, codigo=None) -> Carta | Non
     cai para a busca pelo nome. Bloqueio 403/429 cai para a
     magicthegathering.io, também filtrando set/número quando houver.
     """
-    if codigo and numero:
-        resposta = http.get(
-            f"{BASE}/cards/{str(codigo).lower()}/{numero}", timeout=10
-        )
-        if resposta.status_code == 200:
-            dados = resposta.json()
-            # Confere o nome: código lido errado não pode trocar a carta.
-            if correcao.normalizar(dados.get("name")) == \
-                    correcao.normalizar(nome):
-                return _carta_da_impressao(dados)
-        elif resposta.status_code in STATUS_FALLBACK:
-            return _buscar_alt(nome, numero=numero, codigo=codigo)
-    elif numero:
-        resposta = http.get(
-            f"{BASE}/cards/search",
-            params={"q": f'!"{nome}" cn:{numero}', "unique": "prints"},
-            timeout=10,
-        )
-        if resposta.status_code == 200:
-            impressoes = resposta.json().get("data", [])
-            if impressoes:
-                return _carta_da_impressao(impressoes[0])
-        elif resposta.status_code in STATUS_FALLBACK:
-            return _buscar_alt(nome, numero=numero, codigo=codigo)
+    # Edição exata é tentativa: qualquer falha nela cai para o nome,
+    # nunca esconde uma carta que existe.
+    try:
+        if codigo and numero:
+            resposta = http.get(
+                f"{BASE}/cards/{str(codigo).lower()}/{numero}", timeout=10
+            )
+            if resposta.status_code == 200:
+                dados = resposta.json()
+                # Confere o nome: código lido errado não pode trocar a carta.
+                if correcao.normalizar(dados.get("name")) == \
+                        correcao.normalizar(nome):
+                    return _carta_da_impressao(dados)
+            elif resposta.status_code in STATUS_FALLBACK:
+                carta_alt = _buscar_alt(nome, numero=numero, codigo=codigo)
+                if carta_alt is not None:
+                    return carta_alt
+        elif numero:
+            resposta = http.get(
+                f"{BASE}/cards/search",
+                params={"q": f'!"{nome}" cn:{numero}', "unique": "prints"},
+                timeout=10,
+            )
+            if resposta.status_code == 200:
+                impressoes = resposta.json().get("data", [])
+                if impressoes:
+                    return _carta_da_impressao(impressoes[0])
+            elif resposta.status_code in STATUS_FALLBACK:
+                carta_alt = _buscar_alt(nome, numero=numero, codigo=codigo)
+                if carta_alt is not None:
+                    return carta_alt
+    except Exception:
+        pass
     resposta = http.get(f"{BASE}/cards/named", params={"fuzzy": nome}, timeout=10)
     if resposta.status_code == 404:
         return None

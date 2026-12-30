@@ -9,7 +9,7 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src import cotacao, deck, decks_salvos, imagem, magic, ocr, pokemon
+from src import busca, cotacao, deck, decks_salvos, imagem, magic, ocr, pokemon
 from src import recarregar as _recarregar
 
 # O Streamlit Cloud reexecuta este app.py a cada deploy, mas mantém os
@@ -23,7 +23,7 @@ try:
     _recarregar.recarregar_todos([
         _sys.modules[nome]
         for nome in (
-            "src.carta", "src.correcao", "src.http", "src.ocr",
+            "src.carta", "src.correcao", "src.http", "src.ocr", "src.busca",
             "src.cotacao", "src.imagem", "src.magic", "src.pokemon",
             "src.deck", "src.decks_salvos",
         )
@@ -32,7 +32,7 @@ try:
 except Exception:
     pass
 
-VERSAO_APP = "1.2.0"
+VERSAO_APP = "1.2.1"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -83,27 +83,43 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+class CartaNaoEncontrada(Exception):
+    """Nome não existe em nenhum jogo. Levantar (em vez de devolver
+    None) impede o st.cache_data de guardar o "não encontrada" por
+    1h: falha transitória ou seletor no jogo errado não pode
+    bloquear a próxima tentativa."""
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def buscar_carta_cache(jogo: str, nome: str, numero_edicao: str = "",
-                       _versao: int = 7):
+                       _versao: int = 8):
     """Busca com cache de 1h — evita repetir chamadas às APIs públicas.
 
-    Com número de edição (lido no rodapé ou digitado), pede a impressão
-    exata ao adaptador; módulo antigo em cache, sem os parâmetros novos,
-    cai para a busca só pelo nome.
+    Devolve (carta, usou_outro_jogo). Com número de edição (lido no
+    rodapé ou digitado), pede a impressão exata; se ela não bater,
+    mostra a carta pelo nome; se o nome não existir no jogo
+    selecionado, tenta o outro jogo antes de dizer que não achou —
+    foi o que aconteceu com "Mega Darkrai ex" + 120 buscado com o
+    seletor ainda em Magic.
     """
-    modulo = magic if jogo == "Magic" else pokemon
+    principal = magic if jogo == "Magic" else pokemon
+    reserva = pokemon if jogo == "Magic" else magic
     parse = getattr(ocr, "parse_numero_edicao", None)
     info = parse(numero_edicao, jogo) if parse and numero_edicao else None
-    if info:
-        try:
-            return modulo.buscar_carta(
-                nome.strip(), numero=info.get("numero"),
-                total=info.get("total"), codigo=info.get("codigo"),
-            )
-        except TypeError:
-            pass  # adaptador antigo em memória: busca pelo nome
-    return modulo.buscar_carta(nome.strip())
+    numero = info.get("numero") if info else None
+    total = info.get("total") if info else None
+    codigo = info.get("codigo") if info else None
+    buscar = getattr(busca, "buscar_com_fallback", None)
+    if buscar is not None:
+        carta, usou_reserva = buscar(
+            principal, reserva, nome.strip(),
+            numero=numero, total=total, codigo=codigo,
+        )
+    else:  # módulo src.busca antigo/ausente em memória
+        carta, usou_reserva = principal.buscar_carta(nome.strip()), False
+    if carta is None:
+        raise CartaNaoEncontrada(nome)
+    return carta, usou_reserva
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -405,17 +421,29 @@ def _usar_sugestao(nome_sugerido: str):
 
 
 def _sugestoes_ocr(jogo, candidatos):
-    """Correção no catálogo; falha de rede só significa sem sugestões."""
+    """Correção no catálogo; falha de rede só significa sem sugestões.
+
+    Se o jogo selecionado não sugerir nada, tenta o outro: fotografar
+    Pokémon com o seletor em Magic ainda oferece "Mega Darkrai ex" a
+    partir de "Mega Darkrai", e tocar na sugestão preserva o número
+    lido no rodapé.
+    """
     if not candidatos:
         return []
-    try:
-        # A versão entra explicitamente na chave: sugestões derivadas de
-        # uma leitura antiga não sobrevivem a uma nova versão do OCR.
-        return sugerir_nomes_cache(
-            jogo, tuple(candidatos), _versao=VERSAO_OCR_ATUAL
-        )
-    except Exception:
-        return []
+    outro = "Pokémon" if jogo == "Magic" else "Magic"
+    for jogo_tentativa in (jogo, outro):
+        try:
+            # A versão entra explicitamente na chave: sugestões derivadas
+            # de uma leitura antiga não sobrevivem a nova versão do OCR.
+            sugestoes = sugerir_nomes_cache(
+                jogo_tentativa, tuple(candidatos),
+                _versao=VERSAO_OCR_ATUAL,
+            )
+        except Exception:
+            sugestoes = []
+        if sugestoes:
+            return sugestoes
+    return []
 
 
 with aba_busca:
@@ -523,15 +551,27 @@ with aba_busca:
     )
     buscar = st.button("Buscar") or st.session_state.pop("buscar_agora", False)
     if buscar and nome:
+        usou_outro_jogo = False
         try:
             with st.spinner("Consultando a API..."):
-                carta = buscar_carta_cache(jogo, nome, numero_edicao or "")
+                carta, usou_outro_jogo = buscar_carta_cache(
+                    jogo, nome, numero_edicao or "",
+                    _versao=VERSAO_OCR_ATUAL,
+                )
+        except CartaNaoEncontrada:
+            carta = None
         except requests.RequestException as erro:
             carta = "erro"
             mostrar_erro_api(erro)
         if carta is None:
             st.error("Carta não encontrada. Confira o nome e tente de novo.")
         elif carta != "erro":
+            if usou_outro_jogo:
+                outro_jogo = "Pokémon" if jogo == "Magic" else "Magic"
+                st.info(
+                    f"Não achei “{nome}” em {jogo}, mas achei em "
+                    f"{outro_jogo} — confira o seletor de jogo acima."
+                )
             st.markdown('<div class="carta-card">', unsafe_allow_html=True)
             col_img, col_dados = st.columns([1, 2])
             mostrar_imagem_carta(col_img, carta)

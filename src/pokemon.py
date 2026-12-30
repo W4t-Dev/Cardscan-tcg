@@ -171,11 +171,20 @@ def buscar_carta(nome: str, numero=None, total=None, codigo=None) -> Carta | Non
         if candidatas:
             if len(candidatas) == 1:
                 base, item = candidatas[0]
-                return _detalhes(item["id"], base=base)
+                try:
+                    carta = _detalhes(item["id"], base=base)
+                except Exception:
+                    carta = None
+                if carta is not None:
+                    return carta
+                candidatas = []  # cai para a busca pelo nome abaixo
             # Desempate por total da coleção e código do set nos detalhes.
             melhor, melhor_pontos = None, -1
             for base, item in candidatas:
-                carta = _detalhes(item["id"], base=base)
+                try:
+                    carta = _detalhes(item["id"], base=base)
+                except Exception:
+                    continue
                 if carta is None:
                     continue
                 pontos = 0
@@ -189,15 +198,30 @@ def buscar_carta(nome: str, numero=None, total=None, codigo=None) -> Carta | Non
                     melhor, melhor_pontos = carta, pontos
             if melhor is not None:
                 return melhor
+    ultimo_erro = None
     for base in (BASE, BASE_EN):
-        resposta = http.get(f"{base}/cards", params={"name": nome},
-                            timeout=10)
-        resposta.raise_for_status()
-        resultados = resposta.json() or []
+        try:
+            resposta = http.get(f"{base}/cards", params={"name": nome},
+                                timeout=10)
+            resposta.raise_for_status()
+            resultados = resposta.json() or []
+        except Exception as erro:
+            # Uma base fora do ar não pode esconder a carta da outra:
+            # o pt-br falhando não impede o inglês de responder.
+            ultimo_erro = erro
+            continue
         if not resultados:
             continue
         escolhido = escolher_impressao(resultados, nome)[0]
-        return _detalhes(escolhido["id"], base=base)
+        try:
+            carta = _detalhes(escolhido["id"], base=base)
+        except Exception as erro:
+            ultimo_erro = erro
+            continue
+        if carta is not None:
+            return carta
+    if ultimo_erro is not None:
+        raise ultimo_erro
     return None
 
 

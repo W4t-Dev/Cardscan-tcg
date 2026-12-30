@@ -32,7 +32,7 @@ import unicodedata
 # parte da marca guardada na sessão e da chave das sugestões: assim, após
 # um deploy, reenviar exatamente a mesma foto relê com o código novo em
 # vez de reaproveitar o resultado produzido pela versão anterior.
-VERSAO_OCR = 5
+VERSAO_OCR = 6
 QUALIDADE_MINIMA = 55
 _MENSAGEM_FOTO_RUIM = (
     "Não consegui ler um nome confiável nessa foto. Tente de novo com a "
@@ -269,8 +269,8 @@ def _codigo_plausivel(token):
     return codigo
 
 
-def extrair_numero_colecao(textos, jogo=None):
-    """Extrai {numero, total, codigo, texto} do OCR do rodapé, ou None.
+def _melhor_numero_colecao(textos, jogo=None):
+    """Melhor candidato do rodapé com pontos/consenso, ou None.
 
     Pokémon: "120/094" (código da coleção costuma vir antes, ex. PBL).
     Magic: número do coletor e código do set ("270" + "M21 • EN", ou
@@ -282,9 +282,11 @@ def extrair_numero_colecao(textos, jogo=None):
     jogo_norm = _normalizar(jogo)
     achados = {}
 
-    def registrar(numero, total, codigo, texto):
-        numero = str(numero or "").lstrip("0") or "0"
-        total = (str(total).lstrip("0") or "0") if total else None
+    def registrar(numero, total, codigo, texto, com_barra=False):
+        numero_bruto = str(numero or "")
+        numero = numero_bruto.lstrip("0") or "0"
+        total_bruto = str(total or "")
+        total = (total_bruto.lstrip("0") or "0") if total else None
         if not numero.isdigit() or int(numero) == 0:
             return
         if total and (not total.isdigit() or int(total) == 0):
@@ -292,15 +294,45 @@ def extrair_numero_colecao(textos, jogo=None):
         # Total muito menor que o número é leitura torta do rodapé
         # dourado ("120/004" na foto real; o certo era 120/094).
         # Carta secreta passa do total, mas não por 30x: fica só o
-        # número, que é o que identifica a edição.
+        # número, que é o que identifica a edição. O bônus da barra
+        # fica: "120/004" continua valendo muito mais que "1" solto.
         if total and int(numero) > int(total) * 2:
             total = None
-        chave = (numero, total, codigo)
+        # Pontuação da leitura: barra e 2-3 dígitos valem muito;
+        # 1 dígito solto sem código é quase sempre ruído do rodapé
+        # (fraqueza, ilustrador, símbolo) — foi o "1" que a nuvem
+        # leu no lugar do 120. Só aceita 1 dígito com código do set
+        # junto (coletor 1 de verdade vem acompanhado) ou com barra.
+        digitos = len(numero)
+        if com_barra:
+            pontos = 55 + digitos * 10 + len(total_bruto) * 4
+        elif digitos >= 3:
+            pontos = 38
+        elif digitos == 2:
+            pontos = 28
+        elif codigo:
+            pontos = 22
+        else:
+            return
+        if codigo:
+            pontos += 14
+        if total:
+            pontos += 8
+        # Consenso por número+total: o código da coleção lido torto
+        # ("CCE", "OTE", "ELB" para o mesmo PBL) não pode fragmentar
+        # as leituras do mesmo 120 em candidatos separados.
+        chave = (numero, total)
         item = achados.setdefault(chave, {
             "numero": numero, "total": total, "codigo": codigo,
-            "texto": texto, "consenso": 0,
+            "texto": texto, "consenso": 0, "pontos": 0, "codigos": {},
         })
         item["consenso"] += 1
+        if codigo:
+            item["codigos"][codigo] = item["codigos"].get(codigo, 0) + 1
+        if pontos > item["pontos"]:
+            item["pontos"] = pontos
+            item["codigo"] = codigo
+            item["texto"] = texto
 
     for texto in lista:
         # Magic: set e coletor podem vir em linhas vizinhas, em qualquer ordem.
@@ -326,12 +358,26 @@ def extrair_numero_colecao(textos, jogo=None):
                 # Código da coleção: token maiúsculo antes do número.
                 antes = limpa[:m.start()]
                 codigo = None
-                for token in reversed(re.findall(r"[A-Za-z][A-Za-z0-9]{1,5}", antes)):
-                    codigo = _codigo_plausivel(token)
+                # Só código separado do número ("PBL 120/094"): token
+                # colado ("ELB120/004") é ruído do rodapé dourado.
+                for token_match in reversed(list(re.finditer(
+                        r"[A-Za-z][A-Za-z0-9]{1,5}", antes))):
+                    if antes[token_match.end():].strip():
+                        continue
+                    codigo = _codigo_plausivel(token_match.group(0))
                     if codigo:
                         break
                 registrar(numero, total, codigo,
-                          f"{numero.zfill(3)}/{total.zfill(3)}")
+                          f"{numero.zfill(3)}/{total.zfill(3)}",
+                          com_barra=True)
+            if jogo_norm.startswith("pokemon"):
+                # Reserva: número solto de 2-3 dígitos quando a barra
+                # não leu ("120" sem o "/094"). Vale menos que a forma
+                # com barra e 1 dígito solto nem entra (ruído).
+                for m in re.finditer(
+                    r"(?<![0-9A-Za-z/])([0-9]{2,3})(?![0-9/])", limpa
+                ):
+                    registrar(m.group(1), None, None, m.group(1))
             if jogo_norm == "magic":
                 # "M21 • EN" na mesma linha ou "270/274" já tratado acima;
                 # número do coletor sozinho (3-4 dígitos) + set na linha.
@@ -356,12 +402,39 @@ def extrair_numero_colecao(textos, jogo=None):
                               m.group(2))
     if not achados:
         return None
-    # Consenso primeiro; com código/total vale mais que número solto.
+    # Pontuação da forma da leitura + consenso entre variantes.
+    # "120/004" repetido vence "12" e "1" com folga; leituras
+    # parciais do mesmo número não derrubam a leitura completa.
     melhor = max(
         achados.values(),
-        key=lambda i: (i["consenso"], bool(i["total"]), bool(i["codigo"])),
+        key=lambda i: (
+            i["pontos"] + min(i["consenso"], 6) * 4,
+            i["consenso"], len(i["numero"]),
+        ),
     )
-    return {k: melhor[k] for k in ("numero", "total", "codigo", "texto")}
+    # Leituras do mesmo número somando totais diferentes ("120/000",
+    # "120/086", "120/084"): é o consenso que importa p/ parar cedo.
+    melhor = dict(melhor)
+    melhor["leituras_numero"] = sum(
+        i["consenso"] for i in achados.values()
+        if i["numero"] == melhor["numero"]
+    )
+    return melhor
+
+
+def extrair_numero_colecao(textos, jogo=None):
+    melhor = _melhor_numero_colecao(textos, jogo)
+    if melhor is None:
+        return None
+    resultado = {k: melhor[k] for k in ("numero", "total", "codigo", "texto")}
+    # Código de coleção Pokémon lido uma vez só costuma ser ruído
+    # ("CCH" no lugar de PBL) e polui o campo editável; o número é
+    # quem identifica a edição. No Magic o código é essencial.
+    if _normalizar(jogo).startswith("pokemon") and resultado["codigo"] \
+            and melhor.get("codigos", {}).get(resultado["codigo"], 0) < 2 \
+            and isinstance(textos, (list, tuple)) and len(textos) > 1:
+        resultado["codigo"] = None
+    return resultado
 
 
 def parse_numero_edicao(texto, jogo=None):
@@ -430,15 +503,19 @@ def _binarizar(imagem_cinza, inverter=False):
     return imagem_cinza.point(lambda pixel: 255 if pixel > limiar else 0)
 
 
-def _redimensionar(imagem):
-    """Largura alvo ~1400px: amplia foto pequena 2–3x, reduz foto enorme."""
+def _redimensionar(imagem, alvo=1400, escala_maxima=3.0):
+    """Largura alvo ~1400px: amplia foto pequena 2–3x, reduz foto enorme.
+
+    O rodapé apertado pede alvo maior: o número dourado tem poucos
+    pixels na carta endireitada e o Tesseract lê melhor ampliado.
+    """
     from PIL import Image
 
     largura, altura = imagem.size
     if not largura or not altura:
         return imagem
-    escala = 1400 / largura
-    escala = max(0.45, min(escala, 3.0))
+    escala = alvo / largura
+    escala = max(0.45, min(escala, escala_maxima))
     if abs(escala - 1) < 0.05:
         return imagem
     return imagem.resize(
@@ -674,14 +751,17 @@ def _variantes_rodape_carta(carta_pil, jogo=None):
         altura, largura = bgr.shape[:2]
         if _normalizar(jogo) == "magic":
             recortes = [
+                ("rodape magic apertado", 0.01, 0.40, 0.92, 0.99),
                 ("rodape magic", 0.00, 0.48, 0.90, 0.995),
-                ("rodape magic apertado", 0.01, 0.36, 0.925, 0.99),
             ]
         else:
+            # Apertados primeiro e bem embaixo: na carta endireitada
+            # o "120/094" fica em y~0,94-0,98 — recorte terminando em
+            # 0,95 cortava o número e sobrava só ruído ("1", "27").
             recortes = [
-                ("rodape pokemon", 0.02, 0.58, 0.855, 0.975),
-                ("rodape pokemon numero", 0.10, 0.50, 0.88, 0.955),
-                ("rodape pokemon apertado", 0.14, 0.44, 0.895, 0.95),
+                ("rodape pokemon apertado", 0.05, 0.38, 0.925, 0.985),
+                ("rodape pokemon numero", 0.03, 0.45, 0.90, 0.99),
+                ("rodape pokemon", 0.02, 0.58, 0.855, 0.99),
             ]
         clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
         variantes = []
@@ -689,19 +769,15 @@ def _variantes_rodape_carta(carta_pil, jogo=None):
             recorte = bgr[int(altura * y0):int(altura * y1),
                           int(largura * x0):int(largura * x1)]
             lab = cv2.cvtColor(recorte, cv2.COLOR_BGR2LAB)
-            hsv = cv2.cvtColor(recorte, cv2.COLOR_BGR2HSV)
             canais = [
-                ("cinza", cv2.cvtColor(recorte, cv2.COLOR_BGR2GRAY)),
                 ("L", lab[:, :, 0]),
-                ("V", hsv[:, :, 2]),
+                ("cinza", cv2.cvtColor(recorte, cv2.COLOR_BGR2GRAY)),
             ]
             for nome_canal, canal in canais:
                 equalizado = clahe.apply(canal)
-                variantes.append((
-                    _redimensionar(Image.fromarray(equalizado)),
-                    (6, 7), f"{rotulo} {nome_canal} CLAHE",
-                ))
-                for inverter in (False, True):
+                # Otsu invertido primeiro: foi a variante que leu
+                # "120/004" no rodapé dourado da foto real.
+                for inverter in (True, False):
                     tipo = cv2.THRESH_BINARY_INV if inverter else cv2.THRESH_BINARY
                     _limiar, binarizado = cv2.threshold(
                         equalizado, 0, 255, tipo + cv2.THRESH_OTSU
@@ -711,19 +787,17 @@ def _variantes_rodape_carta(carta_pil, jogo=None):
                         cv2.BORDER_CONSTANT, value=255,
                     )
                     variantes.append((
-                        _redimensionar(Image.fromarray(com_borda)),
-                        (7, 6),
+                        _redimensionar(Image.fromarray(com_borda),
+                                       alvo=1400, escala_maxima=4.0),
+                        (6, 7),
                         f"{rotulo} {nome_canal} Otsu"
                         + (" invertido" if inverter else ""),
                     ))
-            adaptativo = cv2.adaptiveThreshold(
-                clahe.apply(lab[:, :, 0]), 255,
-                cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 10,
-            )
-            variantes.append((
-                _redimensionar(Image.fromarray(adaptativo)),
-                (6,), f"{rotulo} adaptativo",
-            ))
+                variantes.append((
+                    _redimensionar(Image.fromarray(equalizado),
+                                   alvo=1400, escala_maxima=4.0),
+                    (6, 7), f"{rotulo} {nome_canal} CLAHE",
+                ))
         return variantes
     except Exception:
         return []
@@ -894,8 +968,12 @@ def ler_nome(conteudo, jogo=None):
                 texto_rodape = ""
             if texto_rodape.strip():
                 textos_rodape.append(texto_rodape.strip())
-        if extrair_numero_colecao(textos_rodape, jogo) and \
-                len(textos_rodape) >= 4:
+        # Só para cedo com leitura forte e repetida. Parar no
+        # primeiro número qualquer foi o que deixou um "1" de ruído
+        # vencer o 120 na nuvem: variantes seguintes leem melhor.
+        melhor_rodape = _melhor_numero_colecao(textos_rodape, jogo)
+        if melhor_rodape and melhor_rodape["pontos"] >= 80 \
+                and melhor_rodape.get("leituras_numero", 0) >= 3:
             break
     numero_colecao = extrair_numero_colecao(textos_rodape, jogo)
 

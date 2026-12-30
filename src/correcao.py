@@ -31,11 +31,22 @@ def similaridade(lido, oficial):
         if palavras_a and palavras_b else 0.0
     )
     prefixo = 0.0
-    if b.startswith(a) or a.startswith(b):
+    if b.startswith(a + " ") or a.startswith(b + " "):
+        # "Mega Darkrai" lido sem o "ex": o nome oficial é o lido
+        # mais um sufixo de carta. É quase exato e tem que vencer
+        # nomes parecidos sem o prefixo inteiro ("Darkrai").
+        resto = b[len(a):].strip() if b.startswith(a) else a[len(b):].strip()
+        if resto in {"ex", "gx", "v", "vmax", "vstar", "break", "prime"}:
+            prefixo = 0.97
+        else:
+            prefixo = min(len(a), len(b)) / max(len(a), len(b))
+    elif b.startswith(a) or a.startswith(b):
         prefixo = min(len(a), len(b)) / max(len(a), len(b))
     # Palavra a mais no nome oficial ("Pikachu V" para leitura "Pikachv")
     # é sinal de outra carta: penaliza para o nome exato aproximado vencer.
     diferenca_palavras = abs(len(palavras_a) - len(palavras_b))
+    if prefixo >= 0.97:
+        return prefixo
     return max(sequencia, tokens, prefixo) * (0.92 ** diferenca_palavras)
 
 

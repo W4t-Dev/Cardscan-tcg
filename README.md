@@ -38,7 +38,10 @@ buscar a **edição exata** — a Mega Darkrai ex dourada 120, não a comum
 saiu torto, então o app fica só com o número quando o total não faz
 sentido. O número vai para um campo editável: se não ler ou ler errado,
 dá para corrigir/digitar antes de buscar, e sem número a busca continua
-pelo nome.
+pelo nome. Leitura de 1 dígito solto é tratada como ruído, não como
+número — e se a edição pedida não existir, ou o seletor de jogo estiver
+no jogo errado, a busca mostra a carta pelo nome (ou no outro jogo, com
+aviso) em vez de dizer que não encontrou.
 
 Para ler bem: boa luz, sem brilho de sleeve e carta ocupando boa parte da
 tela (pode estar um pouco inclinada, o app endireita). Se a foto não render uma leitura confiável, o app pede outra
