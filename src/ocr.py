@@ -32,7 +32,7 @@ import unicodedata
 # parte da marca guardada na sessão e da chave das sugestões: assim, após
 # um deploy, reenviar exatamente a mesma foto relê com o código novo em
 # vez de reaproveitar o resultado produzido pela versão anterior.
-VERSAO_OCR = 6
+VERSAO_OCR = 7
 QUALIDADE_MINIMA = 55
 _MENSAGEM_FOTO_RUIM = (
     "Não consegui ler um nome confiável nessa foto. Tente de novo com a "

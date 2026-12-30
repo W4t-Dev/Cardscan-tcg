@@ -47,7 +47,15 @@ def similaridade(lido, oficial):
     diferenca_palavras = abs(len(palavras_a) - len(palavras_b))
     if prefixo >= 0.97:
         return prefixo
-    return max(sequencia, tokens, prefixo) * (0.92 ** diferenca_palavras)
+    base = max(sequencia, tokens, prefixo) * (0.92 ** diferenca_palavras)
+    if palavras_b and palavras_b <= palavras_a and \
+            any(len(palavra) >= 4 for palavra in palavras_b):
+        # Nome oficial inteiro dentro da leitura, cercado de ruído
+        # ("Kap Jolteon N07" para Jolteon): é a carta, mesmo com
+        # palavras a mais. Sem isso, leitura curta errada de outra
+        # variante ("foice" -> Froakie) vencia a leitura certa.
+        base = max(base, 0.85)
+    return base
 
 
 def consultas_candidato(candidato):
@@ -68,6 +76,13 @@ def consultas_candidato(candidato):
     primeira = re.sub(r"[^A-Za-zÀ-ÖØ-öø-ÿ]", "", palavras[0])
     if len(primeira) >= 5:
         consultas.append(primeira[:4])
+    # Cada palavra aproveitável sozinha: se o OCR errou o começo do
+    # nome ("ignetic Web"), a palavra certa ("Web") ainda encontra a
+    # carta no autocomplete, que casa por trecho.
+    for palavra in palavras[1:]:
+        limpa = re.sub(r"[^A-Za-zÀ-ÖØ-öø-ÿ]", "", palavra)
+        if len(limpa) >= 3:
+            consultas.append(limpa)
     resultado = []
     for consulta in consultas:
         if consulta and normalizar(consulta) not in map(normalizar, resultado):

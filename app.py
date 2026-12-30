@@ -32,7 +32,7 @@ try:
 except Exception:
     pass
 
-VERSAO_APP = "1.2.1"
+VERSAO_APP = "1.2.2"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.

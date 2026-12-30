@@ -35,6 +35,24 @@ def test_consultas_candidato_prefixos():
     assert "Ligh" in consultas
 
 
+def test_consultas_incluem_palavra_certa_quando_comeco_erra():
+    # Teste com cartas aleatórias: Magnetic Web (Tempest) foi lida
+    # "ignetic Web" — a palavra "Web" sozinha acha a carta.
+    consultas = correcao.consultas_candidato("ignetic Web. Fer")
+    assert "Web" in consultas
+
+
+def test_nome_oficial_dentro_da_leitura_com_ruido_vence():
+    # Teste com cartas aleatórias: Jolteon foi lida "foice" numa
+    # variante e "Kap Jolteon N07" em outra; a sugestão certa tem
+    # que vencer a parecida com a leitura errada.
+    sugestoes = correcao.ordenar_sugestoes(
+        ["foice", "Kap Jolteon N07", "Pm iotcon — gol"],
+        ["Froakie", "Dark Jolteon", "Jolteon", "Jolteon V"],
+    )
+    assert sugestoes[0] == "Jolteon"
+
+
 def test_magic_sugere_por_autocomplete_e_fuzzy(monkeypatch):
     monkeypatch.setattr(magic.time, "sleep", lambda *_: None)
     chamadas = []
