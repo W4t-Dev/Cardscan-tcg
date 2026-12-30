@@ -28,6 +28,16 @@ def test_similaridade_e_ordenacao():
     assert sugestoes[0] == "Pikachu"
 
 
+def test_exato_do_candidato_principal_vence_exato_posterior():
+    # Teste com 100 cartas: leitura principal exata e variante posterior
+    # "rat" faziam "Rat" empatar em 1.0 e vencer no alfabético.
+    sugestoes = correcao.ordenar_sugestoes(
+        ["The Revelations of Ezio", "Saga enters", "rat"],
+        ["Rat", "The Revelations of Ezio", "Solstice Revelations"],
+    )
+    assert sugestoes[0] == "The Revelations of Ezio"
+
+
 def test_consultas_candidato_prefixos():
     consultas = correcao.consultas_candidato("Lightnng Bolt")
     assert consultas[0] == "Lightnng Bolt"

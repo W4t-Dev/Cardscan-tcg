@@ -74,12 +74,12 @@ def test_cache_ocr_e_marcador_de_versao_no_app():
     codigo = (RAIZ / "app.py").read_text(encoding="utf-8")
     # A versão precisa entrar na leitura guardada e nas sugestões; sem
     # isso, reenviar a mesma foto após deploy mostra o resultado antigo.
-    assert 'VERSAO_APP = "1.2.3"' in codigo
+    assert 'VERSAO_APP = "1.2.4"' in codigo
     assert 'getattr(ocr, "VERSAO_OCR", 0)' in codigo
     assert "_versao=VERSAO_OCR_ATUAL" in codigo
     assert "versao=VERSAO_OCR_ATUAL" in codigo
     assert 'f"CardScan v{VERSAO_APP} · OCR v{VERSAO_OCR_ATUAL}"' in codigo
-    assert ocr.VERSAO_OCR == 8
+    assert ocr.VERSAO_OCR == 9
     # Sem recarregar src.* o app novo roda com o pipeline antigo em
     # memória (marcador novo, leitura velha "Vlege Oates").
     assert "recarregar_todos" in codigo

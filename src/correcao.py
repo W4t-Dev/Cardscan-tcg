@@ -91,22 +91,40 @@ def consultas_candidato(candidato):
 
 
 def ordenar_sugestoes(candidatos, nomes_oficiais, limite=5, minimo=0.52):
-    """Nomes oficiais mais parecidos com qualquer candidato, melhores antes."""
+    """Nomes oficiais mais parecidos com qualquer candidato, melhores antes.
+
+    Os candidatos já vêm ordenados por qualidade/consenso do OCR. Se
+    dois nomes oficiais casam exatamente com candidatos diferentes, o
+    do candidato mais bem colocado vence: no teste com 100 cartas, a
+    leitura principal era "The Revelations of Ezio" e uma variante
+    posterior lia só "rat"; sem isso, "Rat" empatava em 1.0 e ganhava
+    no desempate alfabético.
+    """
+    candidatos = list(candidatos or [])
     pontuados = {}
     for nome in nomes_oficiais or []:
         nome = str(nome or "").strip()
         if not nome:
             continue
         qualidade = max(
-            (similaridade(candidato, nome) for candidato in candidatos or []),
+            (similaridade(candidato, nome) for candidato in candidatos),
             default=0.0,
         )
         if qualidade < minimo:
             continue
+        exato_em = next(
+            (i for i, candidato in enumerate(candidatos)
+             if normalizar(candidato) == normalizar(nome)),
+            len(candidatos),
+        )
         chave = normalizar(nome)
-        if chave not in pontuados or qualidade > pontuados[chave][0]:
-            pontuados[chave] = (qualidade, nome)
+        item = (qualidade, exato_em, nome)
+        if chave not in pontuados or qualidade > pontuados[chave][0] or (
+                qualidade == pontuados[chave][0]
+                and exato_em < pontuados[chave][1]):
+            pontuados[chave] = item
     ordenados = sorted(
-        pontuados.values(), key=lambda item: (-item[0], item[1].lower())
+        pontuados.values(),
+        key=lambda item: (-item[0], item[1], item[2].lower()),
     )
-    return [nome for _qualidade, nome in ordenados[:limite]]
+    return [nome for _qualidade, _exato_em, nome in ordenados[:limite]]
