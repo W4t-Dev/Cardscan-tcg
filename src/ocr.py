@@ -32,7 +32,7 @@ import unicodedata
 # parte da marca guardada na sessão e da chave das sugestões: assim, após
 # um deploy, reenviar exatamente a mesma foto relê com o código novo em
 # vez de reaproveitar o resultado produzido pela versão anterior.
-VERSAO_OCR = 10
+VERSAO_OCR = 11
 QUALIDADE_MINIMA = 55
 _MENSAGEM_FOTO_RUIM = (
     "Não consegui ler um nome confiável nessa foto. Tente de novo com a "
@@ -57,6 +57,39 @@ def dimensoes_foto(conteudo):
         return imagem.size
     except Exception:
         return None
+
+
+def aviso_qualidade_foto(dimensoes, candidatos=None, numero_colecao=None):
+    """Aviso gentil quando a foto é pequena ou a leitura veio fraca.
+
+    Teste real: carta no sleeve, com reflexo, foto de 324×396 — o OCR
+    leu só "gico". Em vez de só devolver o fragmento, a tela pede
+    foto mais perto, sem reflexo e fora do sleeve se possível. Foto
+    grande com leitura completa não recebe aviso nenhum.
+    """
+    pequena = False
+    if dimensoes:
+        largura, altura = dimensoes
+        pequena = min(largura, altura) < 500 or largura * altura < 500_000
+    candidatos = list(candidatos or [])
+    principal = candidatos[0] if candidatos else ""
+    # Leitura de uma palavra curta e sem número do rodapé costuma ser
+    # fragmento do nome ("gico"), não o nome inteiro da carta.
+    fraca = bool(principal) and len(principal.split()) == 1 \
+        and len(principal) <= 5 and not numero_colecao
+    if not pequena and not fraca:
+        return None
+    if pequena and fraca:
+        comeco = "A foto veio pequena e a leitura ficou fraca"
+    elif pequena:
+        comeco = "A foto veio pequena"
+    else:
+        comeco = "A leitura ficou fraca, pode ser reflexo na carta"
+    return (
+        f"{comeco}. Se não for a carta certa, tente outra foto: "
+        "mais perto, com a carta ocupando quase toda a tela, sem "
+        "reflexo e fora do sleeve se possível."
+    )
 
 
 def versao_tesseract():
@@ -775,6 +808,28 @@ def _com_borda(imagem_cinza):
     )
 
 
+def _sem_reflexo(bgr):
+    """Apaga o brilho do sleeve/holográfico antes do OCR.
+
+    Reflexo é área quase branca e sem cor (V alto, S baixo no HSV):
+    mascara esses pixels e preenche com o entorno (inpaint), para a
+    letra voltar a ter contraste. Carta branca de verdade (máscara
+    em quase tudo) volta sem mexer — inpaint ali destruiria o texto.
+    """
+    import cv2
+    import numpy as np
+
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    mascara = cv2.inRange(
+        hsv, np.array([0, 0, 238]), np.array([180, 42, 255])
+    )
+    proporcao = float((mascara > 0).mean()) if mascara.size else 0.0
+    if proporcao < 0.005 or proporcao > 0.45:
+        return bgr
+    mascara = cv2.dilate(mascara, np.ones((3, 3), np.uint8), iterations=1)
+    return cv2.inpaint(bgr, mascara, 3, cv2.INPAINT_TELEA)
+
+
 def _variantes_carta_endireitada(carta_pil, jogo=None):
     """Variantes da faixa do nome da carta já endireitada.
 
@@ -856,7 +911,14 @@ def _variantes_carta_endireitada(carta_pil, jogo=None):
                 # separa letra dourada de fundo dourado, e o realce
                 # morfológico apaga a arte atrás do nome.
                 hsv = cv2.cvtColor(recorte, cv2.COLOR_BGR2HSV)
-                extras = [("B CLAHE", clahe.apply(lab[:, :, 2])),
+                # Sleeve com reflexo apaga o começo do nome ("gico"
+                # de "Radar Tecnológico"): variante sem o brilho.
+                sem_brilho = cv2.cvtColor(
+                    _sem_reflexo(recorte), cv2.COLOR_BGR2LAB
+                )
+                extras = [("sem reflexo L CLAHE",
+                           clahe.apply(sem_brilho[:, :, 0])),
+                          ("B CLAHE", clahe.apply(lab[:, :, 2])),
                           ("S CLAHE", clahe.apply(hsv[:, :, 1]))]
                 extras += _realce_texto(lab[:, :, 0])
                 for nome_canal, canal in extras:

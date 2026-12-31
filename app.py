@@ -36,7 +36,7 @@ try:
 except Exception:
     pass
 
-VERSAO_APP = "1.6.0"
+VERSAO_APP = "1.6.1"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -789,6 +789,17 @@ with aba_busca:
                     st.caption("Outras leituras possíveis: " + " · ".join(outros))
             elif resultado_ocr.get("mensagem"):
                 st.warning(resultado_ocr["mensagem"])
+            # Foto pequena ou leitura fragmentada (reflexo no sleeve
+            # leu só "gico"): avisa como melhorar a próxima foto, sem
+            # esconder a sugestão que a leitura parcial gerou.
+            _aviso_foto = getattr(ocr, "aviso_qualidade_foto", None)
+            if _aviso_foto is not None:
+                aviso = _aviso_foto(
+                    _dim, candidatos_ocr,
+                    resultado_ocr.get("numero_colecao"),
+                )
+                if aviso:
+                    st.info("📷 " + aviso)
             numero_lido = resultado_ocr.get("numero_colecao")
             if numero_lido:
                 st.caption(

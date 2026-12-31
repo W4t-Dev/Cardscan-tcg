@@ -34,6 +34,56 @@ def similaridade(lido, oficial):
     return _similaridade_simples(lido, oficial)
 
 
+# Terminações genéricas demais para, sozinhas, apontarem uma carta:
+# "ning"/"tion" casam com centenas de nomes. Fragmento curto com
+# essas terminações só conta se for maior (cobertura de verdade).
+_TERMINACOES_GENERICAS = (
+    "ing", "tion", "sion", "ness", "ment", "able", "ible", "ally",
+    "mente", "idade", "acao", "coes",
+)
+
+
+def _pontos_fragmento(lido, oficial):
+    """Leitura que é pedaço de uma palavra do nome oficial.
+
+    Foto pequena/com reflexo no sleeve leu só "gico" de "Radar
+    Tecnológico": o começo da palavra se perdeu no brilho, mas o
+    sufixo ainda identifica a carta. Fragmento de 4+ letras dentro
+    de uma palavra oficial (sufixo vale mais que miolo) gera
+    pontuação de sugestão, sem fingir leitura exata. Fragmento
+    curto e genérico ("ning", "tion") não sugere lixo.
+    """
+    palavras_lidas = [p for p in normalizar(lido).split() if len(p) >= 4]
+    palavras_oficiais = normalizar(oficial).split()
+    if not palavras_lidas or not palavras_oficiais:
+        return 0.0
+    melhor_por_lida = []
+    for lida in palavras_lidas:
+        if not any(c in "aeiou" for c in lida):
+            continue
+        melhor = 0.0
+        for oficial_palavra in palavras_oficiais:
+            if lida == oficial_palavra or lida not in oficial_palavra:
+                continue
+            cobertura = len(lida) / len(oficial_palavra)
+            if cobertura < 0.30:
+                continue
+            if len(lida) < 6 and lida.endswith(_TERMINACOES_GENERICAS):
+                continue
+            pontos = 0.58 + 0.30 * cobertura
+            if oficial_palavra.endswith(lida):
+                pontos += 0.04  # sufixo: o começo some no reflexo
+            melhor = max(melhor, min(pontos, 0.88))
+        if melhor:
+            melhor_por_lida.append(melhor)
+    if not melhor_por_lida:
+        return 0.0
+    # Todas as palavras lidas casando vale mais que uma só no meio
+    # de leitura maior ("radar gico" > "xyz gico").
+    proporcao = len(melhor_por_lida) / len(palavras_lidas)
+    return max(melhor_por_lida) * (0.75 + 0.25 * proporcao)
+
+
 def _similaridade_simples(lido, oficial):
     a, b = normalizar(lido), normalizar(oficial)
     if not a or not b:
@@ -63,7 +113,8 @@ def _similaridade_simples(lido, oficial):
     diferenca_palavras = abs(len(palavras_a) - len(palavras_b))
     if prefixo >= 0.97:
         return prefixo
-    base = max(sequencia, tokens, prefixo) * (0.92 ** diferenca_palavras)
+    base = max(sequencia, tokens, prefixo, _pontos_fragmento(lido, oficial)) \
+        * (0.92 ** diferenca_palavras)
     if palavras_b and palavras_b <= palavras_a and \
             any(len(palavra) >= 4 for palavra in palavras_b):
         # Nome oficial inteiro dentro da leitura, cercado de ruído

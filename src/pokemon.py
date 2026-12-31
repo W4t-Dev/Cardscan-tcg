@@ -15,6 +15,7 @@ BASE = "https://api.tcgdex.net/v2/pt-br"
 BASE_EN = "https://api.tcgdex.net/v2/en"
 
 _nomes_en_cache: list[str] | None = None
+_nomes_pt_cache: list[str] | None = None
 
 
 def _preco(dados: dict) -> float | None:
@@ -58,6 +59,20 @@ def _detalhes(card_id: str, base: str = BASE) -> Carta | None:
     )
 
 
+def _nomes_catalogo(base: str) -> list[str]:
+    try:
+        resposta = http.get(f"{base}/cards", timeout=20)
+        if resposta.status_code != 200:
+            return []
+        nomes = {
+            item["name"] for item in resposta.json() or []
+            if isinstance(item, dict) and item.get("name")
+        }
+    except Exception:
+        return []
+    return sorted(nomes)
+
+
 def _nomes_catalogo_en() -> list[str]:
     """Todos os nomes oficiais em inglês, uma vez por processo.
 
@@ -67,20 +82,24 @@ def _nomes_catalogo_en() -> list[str]:
     Falha de rede devolve [] e a correção segue só com as consultas.
     """
     global _nomes_en_cache
-    if _nomes_en_cache is not None:
-        return _nomes_en_cache
-    try:
-        resposta = http.get(f"{BASE_EN}/cards", timeout=20)
-        if resposta.status_code != 200:
-            return []
-        nomes = {
-            item["name"] for item in resposta.json() or []
-            if isinstance(item, dict) and item.get("name")
-        }
-    except Exception:
-        return []
-    _nomes_en_cache = sorted(nomes)
-    return _nomes_en_cache
+    if _nomes_en_cache is None:
+        _nomes_en_cache = _nomes_catalogo(BASE_EN) or None
+    return _nomes_en_cache or []
+
+
+def _nomes_catalogo_pt() -> list[str]:
+    """Nomes oficiais em pt-BR, uma vez por processo.
+
+    Carta de treinador traduzida ("Radar Tecnológico") não existe com
+    esse nome no catálogo em inglês ("Techno Radar"), e a busca por
+    trecho não acha fragmento do fim da palavra ("gico", leitura de
+    foto com reflexo no sleeve). Com a lista pt-BR inteira, a
+    correção por fragmento encontra a carta.
+    """
+    global _nomes_pt_cache
+    if _nomes_pt_cache is None:
+        _nomes_pt_cache = _nomes_catalogo(BASE) or None
+    return _nomes_pt_cache or []
 
 
 def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
@@ -113,6 +132,7 @@ def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
                 if isinstance(item, dict) and item.get("name"):
                     oficiais.append(item["name"])
         time.sleep(0.05)  # pausa curta entre chamadas à TCGdex
+    oficiais.extend(_nomes_catalogo_pt())
     oficiais.extend(_nomes_catalogo_en())
     return correcao.ordenar_sugestoes(candidatos, oficiais, limite=limite)
 

@@ -361,11 +361,18 @@ def sugerir_nomes(candidatos: list[str], limite: int = 5) -> list[str]:
                             if palavras else []):
                 if palavra not in palavras_busca:
                     palavras_busca.append(palavra)
-        for palavra in palavras_busca[:3]:
+        # Fragmento do nome (foto com reflexo lê só o fim da palavra,
+        # ex. "ghtning" de Lightning): name:palavra casa palavra
+        # inteira; a regex name:/trecho/ casa o trecho dentro do nome.
+        consultas_busca = [f"name:{p}" for p in palavras_busca[:3]]
+        for palavra in palavras_busca[:2]:
+            if len(palavra) >= 4:
+                consultas_busca.append(f"name:/{re.escape(palavra)}/")
+        for consulta_busca in consultas_busca:
             try:
                 resposta = http.get(
                     f"{BASE}/cards/search",
-                    params={"q": f"name:{palavra} unique:cards"},
+                    params={"q": f"{consulta_busca} unique:cards"},
                     timeout=10,
                 )
             except Exception:
