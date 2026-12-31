@@ -43,6 +43,34 @@ número — e se a edição pedida não existir, ou o seletor de jogo estiver
 no jogo errado, a busca mostra a carta pelo nome (ou no outro jogo, com
 aviso) em vez de dizer que não encontrou.
 
+Na v1.3.0 (OCR v10) o scanner ganhou uma segunda fase para os layouts
+que fogem do comum: carta split/battle/flip é lida girada, saga e frame
+antigo têm recorte de nome menor colado à esquerda, full-art de
+treinador tem recorte de nome embaixo, e carta dourada/holográfica
+ganha realce morfológico que apaga a arte atrás da letra. O rodapé
+ganhou recortes dos dois cantos e da faixa inteira (Pokémon antigo traz
+o número à direita), canais de cor novos e voto entre as leituras: o
+total e o código que mais variantes leram vencem a leitura torta.
+Também lê número com letra (coletor 123a de face dupla, TG12 de galeria)
+e barra de 4 dígitos (0123/0456). Poder/resistência (3/4) não vira
+número de coleção.
+
+Teste com 100 cartas em fotos simuladas (50 Magic + 50 Pokémon,
+amostra estratificada com transform, split, battle, saga, frame
+antigo, full-art, GX/V/ex e cartas antigas; carta inclinada sobre
+fundo escuro, brilho variado e JPEG), mesma amostra antes/depois:
+nome aproveitável para a correção pelo catálogo foi de 60 para 73,
+número do rodapé certo de 32 para 37 e edição exata de 20 para 26.
+Por categoria: Magic transform 4/4 no nome, saga 1/1, split 1/2,
+battle 0/1 (continua o layout mais fraco), frame antigo 3/7 no nome
+(o número não existia impresso nessas cartas), full-art Magic 7/10,
+Pokémon GX/V/ex/full-art 6/10 no nome e 4/10 no número, Pokémon
+antiga 4/10 no número (antes 0/10, o número fica à direita).
+O código do set de Magic continua lendo torto na maioria das fotos
+simuladas — a edição exata de Magic foi só 1/50; o campo do número
+continua editável para corrigir. A leitura ficou mais lenta na
+carta difícil, porque testa mais variantes antes de desistir.
+
 Para ler bem: boa luz, sem brilho de sleeve e carta ocupando boa parte da
 tela (pode estar um pouco inclinada, o app endireita). Se a foto não render uma leitura confiável, o app pede outra
 foto em vez de preencher a busca com lixo; o campo manual continua ali.

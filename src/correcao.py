@@ -18,7 +18,23 @@ def normalizar(texto):
 
 
 def similaridade(lido, oficial):
-    """Parecença 0–1 entre o nome lido e um nome oficial do catálogo."""
+    """Parecença 0–1 entre o nome lido e um nome oficial do catálogo.
+
+    Carta split/transform tem nome composto ("Fire // Ice",
+    "Delver of Secrets // Insectile Aberration"): a foto mostra uma
+    face de cada vez, então a leitura de uma face só vale pelo nome
+    inteiro — sem isso, "Fire" perdia para qualquer carta parecida.
+    """
+    if "//" in str(oficial or ""):
+        faces = [face.strip() for face in str(oficial).split("//")]
+        return max(
+            [similaridade(lido, face) for face in faces if face]
+            + [_similaridade_simples(lido, oficial)]
+        )
+    return _similaridade_simples(lido, oficial)
+
+
+def _similaridade_simples(lido, oficial):
     a, b = normalizar(lido), normalizar(oficial)
     if not a or not b:
         return 0.0
@@ -67,6 +83,11 @@ def consultas_candidato(candidato):
     texto = re.sub(r"\s+", " ", str(candidato or "")).strip()
     if not texto:
         return []
+    if "//" in texto:  # split lida inteira: consulta cada metade
+        consultas = []
+        for metade in texto.split("//"):
+            consultas.extend(consultas_candidato(metade))
+        return list(dict.fromkeys(consultas))
     palavras = texto.split()
     consultas = [texto]
     if len(palavras) > 2:
