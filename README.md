@@ -78,6 +78,26 @@ No rodapé aparece a versão do app e do OCR, e ao enviar uma foto o app
 mostra tamanho/dimensões dela e a versão do Tesseract — útil para
 diagnosticar leitura estranha por print.
 
+## Scan em lote
+
+Na v1.4.0 entrou o scan em lote, para passar várias cartas seguidas sem
+anotar nada na mão. O caminho é o mesmo de sempre: fotografe a carta (ou
+busque pelo nome), confira se é ela mesmo e toque em **“Adicionar à
+lista”**. A câmera volta vazia, pronta para a próxima carta. A mesma
+carta fotografada de novo soma na quantidade em vez de repetir a linha,
+e a mesma foto enviada duas vezes sem querer não entra em dobro.
+
+A lista fica logo abaixo da busca, com carta, edição, número, preço em
+R$ e o total. Dá para aumentar ou diminuir a quantidade, remover um
+item e limpar a lista toda. Carta sem preço entra na lista igual, mas
+fica fora do total, e o app avisa quantas estão sem preço.
+
+Para guardar, exporte: **CSV** abre direto no Excel brasileiro
+(separador `;`, decimal com vírgula e acento certo) e **JSON** dá para
+importar de volta no próprio app, inclusive em outro aparelho. A lista
+mora só na sessão do navegador — se fechar ou recarregar a página sem
+exportar, ela some. O app avisa isso na tela.
+
 ## Meus decks
 
 Na aba **Decks** você pode **salvar seus decks com nome** (Magic ou Pokémon),
@@ -107,6 +127,7 @@ indisponível, sem inventar valor.
 - [x] V2 — Foto da carta com OCR do nome (câmera do celular ou upload, campo editável)
 - [x] V2.1 — OCR também do número da coleção, com busca da edição exata
 - [x] V3 — OpenCV: detectar e endireitar a carta na foto (perspectiva + canais de cor p/ carta dourada)
+- [x] Scan em lote: fotografar várias cartas seguidas, lista com total em R$, exportar CSV/JSON e importar de volta
 - [ ] V4 — Coleção pessoal em SQL com valor total
 - [x] V5 (parcial) — Aba de decks: importar lista, curva de mana, cores/tipos e preço total
 - [x] Meus decks: salvar com nome, abrir, excluir, exportar e importar em JSON

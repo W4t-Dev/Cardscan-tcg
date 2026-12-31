@@ -9,7 +9,7 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src import busca, cotacao, deck, decks_salvos, imagem, magic, ocr, pokemon
+from src import busca, cotacao, deck, decks_salvos, imagem, lista_scan, magic, ocr, pokemon
 from src import recarregar as _recarregar
 
 # O Streamlit Cloud reexecuta este app.py a cada deploy, mas mantém os
@@ -25,14 +25,14 @@ try:
         for nome in (
             "src.carta", "src.correcao", "src.http", "src.ocr", "src.busca",
             "src.cotacao", "src.imagem", "src.magic", "src.pokemon",
-            "src.deck", "src.decks_salvos",
+            "src.deck", "src.decks_salvos", "src.lista_scan",
         )
         if nome in _sys.modules
     ])
 except Exception:
     pass
 
-VERSAO_APP = "1.3.0"
+VERSAO_APP = "1.4.0"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -55,7 +55,8 @@ st.markdown(
         border-radius:14px; padding:.8rem 1rem; box-shadow:0 4px 18px rgba(0,0,0,.35); }
     div[data-testid="stMetricValue"] { color:#f6e27a; }
     button[data-baseweb="tab"] { font-size:1.05rem; font-weight:600; }
-    .stButton > button { border-radius:999px; border:1px solid #d4af37; font-weight:600; }
+    .stButton > button { border-radius:999px; border:1px solid #d4af37; font-weight:600;
+        min-height:2.9rem; font-size:1.05rem; }
     .carta-card { background:linear-gradient(160deg,#1a1f2e,#12172a); border:1px solid #d4af3755;
         border-radius:18px; padding:1.2rem 1.4rem; box-shadow:0 10px 30px rgba(0,0,0,.45); }
     .carta-card h2 { color:#f6e27a; margin:.1rem 0 .4rem; }
@@ -420,6 +421,77 @@ def _usar_sugestao(nome_sugerido: str):
     st.session_state["buscar_agora"] = True
 
 
+# --- Scan em lote: lista de cartas na sessão (src/lista_scan.py) ---
+
+def _lista_scan_atual():
+    if "lista_scan" not in st.session_state:
+        st.session_state["lista_scan"] = []
+    return st.session_state["lista_scan"]
+
+
+def _adicionar_ultima_a_lista():
+    """Botão "Adicionar à lista": guarda a carta e prepara a próxima foto."""
+    ultima = st.session_state.get("ultima_carta")
+    if not ultima:
+        return
+    carta = ultima["carta"]
+    item = lista_scan.item_de_carta(
+        carta,
+        preco_brl=ultima.get("preco_brl"),
+        quantidade=st.session_state.get("qtd_adicionar", 1),
+        foto_hash=ultima.get("foto_hash"),
+        origem=ultima.get("origem", "busca"),
+    )
+    nova_lista, resultado = lista_scan.adicionar(_lista_scan_atual(), item)
+    st.session_state["lista_scan"] = nova_lista
+    if resultado == "foto_duplicada":
+        st.session_state["mensagem_lista"] = (
+            "aviso",
+            f"Essa foto de “{carta.nome}” já tinha entrado na lista, "
+            "então não adicionei de novo. Se você tem outra cópia, "
+            "fotografe ela ou toque no + da lista abaixo.",
+        )
+        return
+    if resultado == "quantidade_aumentada":
+        texto = f"“{carta.nome}” já estava na lista — somei na quantidade."
+    else:
+        texto = f"“{carta.nome}” entrou na lista."
+    st.session_state["mensagem_lista"] = (
+        "sucesso",
+        texto + " Fotografe a próxima carta ou busque pelo nome.",
+    )
+    # Prepara a próxima: limpa a busca e troca a chave da câmera/upload
+    # para o widget voltar vazio, pronto para a próxima foto.
+    st.session_state.pop("ultima_carta", None)
+    st.session_state["nome_carta"] = ""
+    st.session_state["numero_edicao"] = ""
+    st.session_state["qtd_adicionar"] = 1
+    st.session_state["scan_contador"] = (
+        st.session_state.get("scan_contador", 0) + 1
+    )
+
+
+def _ajustar_quantidade_lista(item_id, delta):
+    st.session_state["lista_scan"] = lista_scan.ajustar_quantidade(
+        _lista_scan_atual(), item_id, delta
+    )
+
+
+def _remover_item_lista(item_id, nome):
+    st.session_state["lista_scan"] = lista_scan.remover(
+        _lista_scan_atual(), item_id
+    )
+    st.session_state["mensagem_lista"] = (
+        "sucesso", f"“{nome}” saiu da lista."
+    )
+
+
+def _limpar_lista():
+    st.session_state["lista_scan"] = lista_scan.limpar()
+    st.session_state["confirmar_limpar_lista"] = False
+    st.session_state["mensagem_lista"] = ("sucesso", "Lista limpa.")
+
+
 def _sugestoes_ocr(jogo, candidatos):
     """Correção no catálogo; falha de rede só significa sem sugestões.
 
@@ -448,6 +520,7 @@ def _sugestoes_ocr(jogo, candidatos):
 
 with aba_busca:
     jogo = st.selectbox("Jogo", ["Magic", "Pokémon"], key="jogo_busca")
+    foto_hash_atual = None
 
     # --- Identificar pela câmera/foto (OCR do nome, campo editável) ---
     with st.expander("📷 Identificar pela câmera"):
@@ -461,14 +534,20 @@ with aba_busca:
             "outra foto em vez de preencher com lixo."
         )
         st.caption(f"CardScan v{VERSAO_APP} · OCR v{VERSAO_OCR_ATUAL}")
-        foto_camera = st.camera_input("Fotografar a carta", key="foto_camera")
+        # A chave muda a cada carta adicionada à lista: o widget volta
+        # vazio e a câmera fica pronta para a próxima carta do lote.
+        _scan = st.session_state.get("scan_contador", 0)
+        foto_camera = st.camera_input(
+            "Fotografar a carta", key=f"foto_camera_{_scan}"
+        )
         foto_upload = st.file_uploader(
             "Ou envie uma foto da carta", type=["jpg", "jpeg", "png", "webp"],
-            key="foto_upload",
+            key=f"foto_upload_{_scan}",
         )
         foto = foto_camera or foto_upload
         if foto is not None:
             conteudo_foto = foto.getvalue()
+            foto_hash_atual = lista_scan.hash_foto(conteudo_foto)
             # Diagnóstico discreto (print ajuda a separar cache, módulo
             # antigo, foto reduzida e versão do Tesseract na nuvem).
             _dim = getattr(ocr, "dimensoes_foto", lambda _c: None)(conteudo_foto)
@@ -549,7 +628,7 @@ with aba_busca:
         help="Número no rodapé da carta. Com ele, a busca tenta a "
              "impressão exata em vez da versão mais comum.",
     )
-    buscar = st.button("Buscar") or st.session_state.pop("buscar_agora", False)
+    buscar = st.button("Buscar", use_container_width=True) or st.session_state.pop("buscar_agora", False)
     if buscar and nome:
         usou_outro_jogo = False
         try:
@@ -564,45 +643,228 @@ with aba_busca:
             carta = "erro"
             mostrar_erro_api(erro)
         if carta is None:
+            st.session_state.pop("ultima_carta", None)
             st.error("Carta não encontrada. Confira o nome e tente de novo.")
-        elif carta != "erro":
-            if usou_outro_jogo:
-                outro_jogo = "Pokémon" if jogo == "Magic" else "Magic"
-                st.info(
-                    f"Não achei “{nome}” em {jogo}, mas achei em "
-                    f"{outro_jogo} — confira o seletor de jogo acima."
+        elif carta == "erro":
+            st.session_state.pop("ultima_carta", None)
+        else:
+            # Guarda o resultado na sessão: ele continua na tela para
+            # conferir e adicionar à lista (o clique no botão recarrega
+            # a página e, sem isso, a carta sumiria).
+            st.session_state["ultima_carta"] = {
+                "carta": carta,
+                "usou_outro_jogo": usou_outro_jogo,
+                "jogo_buscado": jogo,
+                "nome_buscado": nome,
+                "numero_pedido": numero_edicao or "",
+                "preco_brl": cotacao.converter(carta.preco_usd, COTACAO),
+                "foto_hash": foto_hash_atual,
+                "origem": "foto" if foto_hash_atual else "busca",
+            }
+
+    ultima = st.session_state.get("ultima_carta")
+    if ultima:
+        carta = ultima["carta"]
+        if ultima.get("usou_outro_jogo"):
+            outro_jogo = "Pokémon" if ultima["jogo_buscado"] == "Magic" else "Magic"
+            st.info(
+                f"Não achei “{ultima['nome_buscado']}” em "
+                f"{ultima['jogo_buscado']}, mas achei em "
+                f"{outro_jogo} — confira o seletor de jogo acima."
+            )
+        st.markdown('<div class="carta-card">', unsafe_allow_html=True)
+        col_img, col_dados = st.columns([1, 2])
+        mostrar_imagem_carta(col_img, carta)
+        selos = f'<span class="selo">{carta.edicao}</span><span class="selo">{carta.raridade}</span>'
+        if carta.tipo:
+            selos += f'<span class="selo">{carta.tipo}</span>'
+        col_dados.markdown(f"<h2>{carta.nome}</h2>{selos}", unsafe_allow_html=True)
+        m1, m2 = col_dados.columns(2)
+        if carta.preco_usd:
+            m1.metric("💰 Preço de mercado", preco_principal(carta.preco_usd))
+            if COTACAO:
+                m1.caption(f"≈ {cotacao.formatar_usd(carta.preco_usd)}")
+        else:
+            m1.metric("💰 Preço de mercado", "Indisponível")
+            fonte = getattr(carta, "fonte", None) or "a fonte consultada"
+            m1.caption(f"Sem preço nesta fonte ({fonte}).")
+        if carta.numero:
+            m2.metric("🔢 Número", carta.numero)
+        # Aviso discreto se a edição pedida não foi a encontrada.
+        parse = getattr(ocr, "parse_numero_edicao", None)
+        info_pedida = parse(ultima["numero_pedido"], ultima["jogo_buscado"]) if parse else None
+        if info_pedida and carta.numero:
+            numero_carta = str(carta.numero).split("/")[0]
+            if numero_carta.lstrip("0") != \
+                    str(info_pedida.get("numero", "")).lstrip("0"):
+                col_dados.caption(
+                    "ℹ️ Não achei a edição "
+                    f"{ultima['numero_pedido']} no catálogo; mostrei a versão "
+                    "encontrada pelo nome."
                 )
-            st.markdown('<div class="carta-card">', unsafe_allow_html=True)
-            col_img, col_dados = st.columns([1, 2])
-            mostrar_imagem_carta(col_img, carta)
-            selos = f'<span class="selo">{carta.edicao}</span><span class="selo">{carta.raridade}</span>'
-            if carta.tipo:
-                selos += f'<span class="selo">{carta.tipo}</span>'
-            col_dados.markdown(f"<h2>{carta.nome}</h2>{selos}", unsafe_allow_html=True)
-            m1, m2 = col_dados.columns(2)
-            if carta.preco_usd:
-                m1.metric("💰 Preço de mercado", preco_principal(carta.preco_usd))
-                if COTACAO:
-                    m1.caption(f"≈ {cotacao.formatar_usd(carta.preco_usd)}")
-            else:
-                m1.metric("💰 Preço de mercado", "Indisponível")
-                fonte = getattr(carta, "fonte", None) or "a fonte consultada"
-                m1.caption(f"Sem preço nesta fonte ({fonte}).")
-            if carta.numero:
-                m2.metric("🔢 Número", carta.numero)
-            # Aviso discreto se a edição pedida não foi a encontrada.
-            parse = getattr(ocr, "parse_numero_edicao", None)
-            info_pedida = parse(numero_edicao, jogo) if parse else None
-            if info_pedida and carta.numero:
-                numero_carta = str(carta.numero).split("/")[0]
-                if numero_carta.lstrip("0") != \
-                        str(info_pedida.get("numero", "")).lstrip("0"):
-                    col_dados.caption(
-                        "ℹ️ Não achei a edição "
-                        f"{numero_edicao} no catálogo; mostrei a versão "
-                        "encontrada pelo nome."
+        st.markdown("</div>", unsafe_allow_html=True)
+
+        # Scan em lote: confirma a carta e ela entra na lista; a câmera
+        # volta vazia para fotografar a próxima.
+        col_qtd, col_add = st.columns([1, 2])
+        col_qtd.number_input(
+            "Quantidade", min_value=1, max_value=99, step=1,
+            key="qtd_adicionar",
+        )
+        col_add.button(
+            "➕ Adicionar à lista",
+            key="adicionar_a_lista",
+            use_container_width=True,
+            on_click=_adicionar_ultima_a_lista,
+        )
+        if not carta.preco_usd or ultima.get("preco_brl") is None:
+            st.caption(
+                "Sem preço em R$ agora — ela entra na lista mesmo assim, "
+                "mas fica fora do total."
+            )
+
+    # --- Minha lista (scan em lote) ---
+    st.divider()
+    lista_atual = _lista_scan_atual()
+    resumo_lista = lista_scan.totais(lista_atual)
+    st.subheader(
+        f"🧺 Minha lista — scan em lote "
+        f"({resumo_lista['total_cartas']} carta(s))"
+    )
+    st.caption(
+        "Fotografe ou busque uma carta, confira e toque em "
+        "“Adicionar à lista”. Repita com a próxima. "
+        "⚠️ A lista fica só nesta sessão: se fechar ou recarregar a "
+        "página sem exportar, ela some. Exporte em CSV (planilha) ou "
+        "JSON (para importar de volta aqui) para guardar."
+    )
+    mensagem = st.session_state.pop("mensagem_lista", None)
+    if mensagem:
+        tipo_msg, texto_msg = mensagem
+        if tipo_msg == "aviso":
+            st.warning(texto_msg)
+        else:
+            st.success(texto_msg)
+
+    if not lista_atual:
+        st.info("A lista está vazia. Fotografe a primeira carta acima.")
+    else:
+        for item in lista_atual:
+            preco_txt = (
+                lista_scan.formatar_brl(item["preco_brl"])
+                if item["preco_brl"] is not None else "sem preço"
+            )
+            subtotal_txt = ""
+            if item["preco_brl"] is not None and item["quantidade"] > 1:
+                subtotal_txt = (
+                    " · subtotal "
+                    + lista_scan.formatar_brl(
+                        item["preco_brl"] * item["quantidade"]
                     )
-            st.markdown("</div>", unsafe_allow_html=True)
+                )
+            detalhes = " · ".join(
+                parte for parte in (
+                    item["jogo"], item["edicao"],
+                    f"nº {item['numero']}" if item["numero"] else "",
+                    item["raridade"],
+                ) if parte
+            )
+            st.markdown(
+                f"**{item['quantidade']}× {item['nome']}** — {preco_txt}"
+                f"{subtotal_txt}  \n{detalhes}"
+            )
+            col_menos, col_mais, col_remover = st.columns(3)
+            col_menos.button(
+                "➖", key=f"qtd_menos_{item['id']}",
+                use_container_width=True,
+                on_click=_ajustar_quantidade_lista,
+                args=(item["id"], -1),
+            )
+            col_mais.button(
+                "➕", key=f"qtd_mais_{item['id']}",
+                use_container_width=True,
+                on_click=_ajustar_quantidade_lista,
+                args=(item["id"], 1),
+            )
+            col_remover.button(
+                "🗑️ Remover", key=f"remover_{item['id']}",
+                use_container_width=True,
+                on_click=_remover_item_lista,
+                args=(item["id"], item["nome"]),
+            )
+
+        st.metric(
+            "💰 Total da lista",
+            lista_scan.formatar_brl(resumo_lista["total_brl"]),
+        )
+        if resumo_lista["total_usd"]:
+            st.caption(
+                f"≈ {cotacao.formatar_usd(resumo_lista['total_usd'])} "
+                "pelos preços em dólar das cartas."
+            )
+        if resumo_lista["cartas_sem_preco"]:
+            st.warning(
+                f"{resumo_lista['cartas_sem_preco']} carta(s) sem preço "
+                "em R$ ficaram fora do total."
+            )
+
+        col_csv, col_json = st.columns(2)
+        col_csv.download_button(
+            "⬇️ Exportar CSV (Excel)",
+            data=lista_scan.exportar_csv(lista_atual),
+            file_name="minha-lista-cardscan.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+        col_json.download_button(
+            "⬇️ Exportar JSON",
+            data=lista_scan.exportar_json(lista_atual),
+            file_name="minha-lista-cardscan.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+
+        if st.session_state.get("confirmar_limpar_lista"):
+            st.warning("Limpar a lista inteira? Isso não tem volta.")
+            col_confirma, col_cancela = st.columns(2)
+            col_confirma.button(
+                "Sim, limpar tudo", key="confirmar_limpar",
+                use_container_width=True, on_click=_limpar_lista,
+            )
+            if col_cancela.button(
+                "Cancelar", key="cancelar_limpar",
+                use_container_width=True,
+            ):
+                st.session_state["confirmar_limpar_lista"] = False
+                st.rerun()
+        elif st.button(
+            "🗑️ Limpar lista", key="limpar_lista",
+            use_container_width=True,
+        ):
+            st.session_state["confirmar_limpar_lista"] = True
+            st.rerun()
+
+    arquivo_lista = st.file_uploader(
+        "Importar uma lista exportada em JSON",
+        type=["json"], key="importar_lista_json",
+    )
+    if arquivo_lista is not None and st.button(
+        "📥 Importar lista do arquivo", key="importar_lista",
+        use_container_width=True,
+    ):
+        try:
+            importados = lista_scan.importar_json(arquivo_lista.getvalue())
+        except lista_scan.ListaInvalida as erro:
+            st.error(str(erro))
+        else:
+            st.session_state["lista_scan"] = lista_scan.mesclar(
+                lista_atual, importados
+            )
+            st.session_state["mensagem_lista"] = (
+                "sucesso",
+                f"{len(importados)} item(ns) importado(s) para a lista.",
+            )
+            st.rerun()
 
 with aba_decks:
     if "decks_salvos" not in st.session_state:
