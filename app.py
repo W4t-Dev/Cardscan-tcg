@@ -4,12 +4,15 @@ Rode com: streamlit run app.py
 """
 import hashlib
 import html
+import os
+import tempfile
+import uuid
 
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src import busca, cotacao, deck, decks_salvos, imagem, lista_scan, magic, ocr, pokemon
+from src import busca, colecao, cotacao, deck, decks_salvos, imagem, lista_scan, magic, ocr, pokemon
 from src import recarregar as _recarregar
 
 # O Streamlit Cloud reexecuta este app.py a cada deploy, mas mantém os
@@ -25,14 +28,14 @@ try:
         for nome in (
             "src.carta", "src.correcao", "src.http", "src.ocr", "src.busca",
             "src.cotacao", "src.imagem", "src.magic", "src.pokemon",
-            "src.deck", "src.decks_salvos", "src.lista_scan",
+            "src.deck", "src.decks_salvos", "src.lista_scan", "src.colecao",
         )
         if nome in _sys.modules
     ])
 except Exception:
     pass
 
-VERSAO_APP = "1.4.0"
+VERSAO_APP = "1.5.0"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -363,7 +366,9 @@ def mostrar_erro_api(erro):
         st.caption(f"Erro ao consultar a API: {detalhe}")
 
 
-aba_busca, aba_decks = st.tabs(["🔎 Buscar carta", "🃏 Decks"])
+aba_busca, aba_colecao, aba_decks = st.tabs(
+    ["🔎 Buscar carta", "📚 Coleção", "🃏 Decks"]
+)
 
 def clicar_exemplo(exemplo: str):
     """Tocar num exemplo já busca a carta, sem precisar do botão Buscar."""
@@ -490,6 +495,98 @@ def _limpar_lista():
     st.session_state["lista_scan"] = lista_scan.limpar()
     st.session_state["confirmar_limpar_lista"] = False
     st.session_state["mensagem_lista"] = ("sucesso", "Lista limpa.")
+
+
+# --- Coleção salva em SQLite (src/colecao.py) ---
+# No Streamlit Cloud o banco é um arquivo temporário da instância:
+# pode resetar num redeploy/reinício e não tem conta/login nem
+# sincronização. O JSON exportado é o jeito durável de guardar.
+CAMINHO_COLECAO = os.environ.get(
+    "CARDSCAN_COLECAO_DB",
+    os.path.join(tempfile.gettempdir(), "cardscan-colecao.db"),
+)
+
+
+@st.cache_resource(show_spinner=False)
+def _colecao_salva(caminho):
+    return colecao.Colecao(caminho)
+
+
+def _colecao_atual():
+    return _colecao_salva(CAMINHO_COLECAO)
+
+
+def _salvar_ultima_na_colecao():
+    """Botão "Salvar na coleção": guarda com o preço de agora."""
+    ultima = st.session_state.get("ultima_carta")
+    if not ultima:
+        return
+    carta = ultima["carta"]
+    if st.session_state.get("colecao_ultimo_token") == ultima.get("token"):
+        st.session_state["mensagem_colecao"] = (
+            "aviso",
+            f"Essa leitura de “{carta.nome}” já foi salva na coleção. "
+            "Para outra cópia, ajuste a quantidade na aba Coleção.",
+        )
+        return
+    item = colecao.item_de_carta(
+        carta,
+        preco_brl=ultima.get("preco_brl"),
+        quantidade=st.session_state.get("qtd_adicionar", 1),
+        origem=ultima.get("origem", "busca"),
+    )
+    try:
+        _, resultado = _colecao_atual().adicionar(item)
+    except Exception:
+        st.session_state["mensagem_colecao"] = (
+            "aviso",
+            "Não consegui salvar na coleção agora. Tente de novo; "
+            "a carta continua na tela.",
+        )
+        return
+    st.session_state["colecao_ultimo_token"] = ultima.get("token")
+    if resultado == "quantidade_aumentada":
+        texto = f"“{carta.nome}” já estava na coleção — somei na quantidade."
+    else:
+        texto = f"“{carta.nome}” entrou na coleção."
+    st.session_state["mensagem_colecao"] = (
+        "sucesso", texto + " Veja na aba Coleção e exporte o JSON para guardar."
+    )
+
+
+def _salvar_lista_na_colecao():
+    lista = _lista_scan_atual()
+    if not lista:
+        return
+    try:
+        _, salvos = _colecao_atual().adicionar_varios(lista)
+    except Exception:
+        st.session_state["mensagem_lista"] = (
+            "aviso", "Não consegui salvar a lista na coleção agora. Tente de novo."
+        )
+        return
+    st.session_state["mensagem_lista"] = (
+        "sucesso",
+        f"{salvos} item(ns) da lista salvo(s) na coleção. "
+        "A lista continua aqui; veja o total na aba Coleção.",
+    )
+
+
+def _ajustar_quantidade_colecao(item_id, delta):
+    _colecao_atual().ajustar_quantidade(item_id, delta)
+
+
+def _remover_item_colecao(item_id, nome):
+    _colecao_atual().remover(item_id)
+    st.session_state["mensagem_colecao_aba"] = (
+        "sucesso", f"“{nome}” saiu da coleção."
+    )
+
+
+def _limpar_colecao():
+    _colecao_atual().limpar()
+    st.session_state["confirmar_limpar_colecao"] = False
+    st.session_state["mensagem_colecao_aba"] = ("sucesso", "Coleção limpa.")
 
 
 def _sugestoes_ocr(jogo, candidatos):
@@ -652,6 +749,7 @@ with aba_busca:
             # conferir e adicionar à lista (o clique no botão recarrega
             # a página e, sem isso, a carta sumiria).
             st.session_state["ultima_carta"] = {
+                "token": uuid.uuid4().hex,
                 "carta": carta,
                 "usou_outro_jogo": usou_outro_jogo,
                 "jogo_buscado": jogo,
@@ -706,7 +804,7 @@ with aba_busca:
 
         # Scan em lote: confirma a carta e ela entra na lista; a câmera
         # volta vazia para fotografar a próxima.
-        col_qtd, col_add = st.columns([1, 2])
+        col_qtd, col_add, col_colecao = st.columns([1, 2, 2])
         col_qtd.number_input(
             "Quantidade", min_value=1, max_value=99, step=1,
             key="qtd_adicionar",
@@ -717,9 +815,22 @@ with aba_busca:
             use_container_width=True,
             on_click=_adicionar_ultima_a_lista,
         )
+        col_colecao.button(
+            "💾 Salvar na coleção",
+            key="salvar_na_colecao",
+            use_container_width=True,
+            on_click=_salvar_ultima_na_colecao,
+        )
+        mensagem_colecao = st.session_state.pop("mensagem_colecao", None)
+        if mensagem_colecao:
+            tipo_msg, texto_msg = mensagem_colecao
+            if tipo_msg == "aviso":
+                st.warning(texto_msg)
+            else:
+                st.success(texto_msg)
         if not carta.preco_usd or ultima.get("preco_brl") is None:
             st.caption(
-                "Sem preço em R$ agora — ela entra na lista mesmo assim, "
+                "Sem preço em R$ agora — ela entra na lista e na coleção mesmo assim, "
                 "mas fica fora do total."
             )
 
@@ -824,6 +935,13 @@ with aba_busca:
             use_container_width=True,
         )
 
+        st.button(
+            "💾 Salvar lista inteira na coleção",
+            key="salvar_lista_na_colecao",
+            use_container_width=True,
+            on_click=_salvar_lista_na_colecao,
+        )
+
         if st.session_state.get("confirmar_limpar_lista"):
             st.warning("Limpar a lista inteira? Isso não tem volta.")
             col_confirma, col_cancela = st.columns(2)
@@ -863,6 +981,173 @@ with aba_busca:
             st.session_state["mensagem_lista"] = (
                 "sucesso",
                 f"{len(importados)} item(ns) importado(s) para a lista.",
+            )
+            st.rerun()
+
+with aba_colecao:
+    st.subheader("📚 Minha coleção")
+    st.warning(
+        "⚠️ Persistência limitada nesta demonstração: a coleção fica num "
+        "banco SQLite local da instância do Streamlit Cloud, que pode "
+        "resetar num redeploy ou reinício — sem conta/login e sem "
+        "sincronização entre aparelhos. Para guardar de forma durável, "
+        "exporte o JSON abaixo e importe de volta quando precisar, "
+        "inclusive em outro aparelho."
+    )
+    mensagem_aba = st.session_state.pop("mensagem_colecao_aba", None)
+    if mensagem_aba:
+        tipo_msg, texto_msg = mensagem_aba
+        if tipo_msg == "aviso":
+            st.warning(texto_msg)
+        else:
+            st.success(texto_msg)
+
+    try:
+        itens_colecao = _colecao_atual().listar()
+    except Exception:
+        itens_colecao = []
+        st.error(
+            "Não consegui abrir o banco da coleção agora. "
+            "Recarregue a página e tente de novo."
+        )
+    resumo_colecao = colecao.totais(itens_colecao)
+
+    if not itens_colecao:
+        st.info(
+            "A coleção está vazia. Busque ou fotografe uma carta na aba "
+            "de busca e toque em “Salvar na coleção” — ou salve a lista "
+            "do scan em lote inteira de uma vez."
+        )
+    else:
+        col_busca_col, col_jogo_col = st.columns([2, 1])
+        busca_colecao = col_busca_col.text_input(
+            "Buscar na coleção", placeholder="Nome ou edição",
+            key="busca_colecao",
+        )
+        jogo_colecao = col_jogo_col.selectbox(
+            "Jogo", ["Todos", "Magic", "Pokémon"], key="jogo_colecao"
+        )
+        visiveis = colecao.filtrar(itens_colecao, busca_colecao, jogo_colecao)
+        if not visiveis:
+            st.info("Nenhuma carta da coleção bate com esse filtro.")
+        for item in visiveis:
+            preco_txt = (
+                lista_scan.formatar_brl(item["preco_brl"])
+                if item["preco_brl"] is not None else "sem preço"
+            )
+            subtotal_txt = ""
+            if item["preco_brl"] is not None and item["quantidade"] > 1:
+                subtotal_txt = (
+                    " · subtotal "
+                    + lista_scan.formatar_brl(
+                        item["preco_brl"] * item["quantidade"]
+                    )
+                )
+            detalhes = " · ".join(
+                parte for parte in (
+                    item["jogo"], item["edicao"],
+                    f"nº {item['numero']}" if item["numero"] else "",
+                    item["raridade"],
+                    f"salva em {item['salvo_em']}" if item.get("salvo_em") else "",
+                ) if parte
+            )
+            st.markdown(
+                f"**{item['quantidade']}× {item['nome']}** — {preco_txt}"
+                f"{subtotal_txt}  \n{detalhes}"
+            )
+            col_menos, col_mais, col_remover = st.columns(3)
+            col_menos.button(
+                "➖", key=f"colecao_menos_{item['id']}",
+                use_container_width=True,
+                on_click=_ajustar_quantidade_colecao,
+                args=(item["id"], -1),
+            )
+            col_mais.button(
+                "➕", key=f"colecao_mais_{item['id']}",
+                use_container_width=True,
+                on_click=_ajustar_quantidade_colecao,
+                args=(item["id"], 1),
+            )
+            col_remover.button(
+                "🗑️ Remover", key=f"colecao_remover_{item['id']}",
+                use_container_width=True,
+                on_click=_remover_item_colecao,
+                args=(item["id"], item["nome"]),
+            )
+
+        st.metric(
+            "💰 Valor total da coleção",
+            lista_scan.formatar_brl(resumo_colecao["total_brl"]),
+        )
+        st.caption(
+            f"{resumo_colecao['total_cartas']} carta(s) em "
+            f"{resumo_colecao['total_itens']} item(ns), pelo preço em R$ "
+            "do dia em que cada carta foi salva."
+        )
+        if resumo_colecao["total_usd"]:
+            st.caption(
+                f"≈ {cotacao.formatar_usd(resumo_colecao['total_usd'])} "
+                "pelos preços em dólar guardados."
+            )
+        if resumo_colecao["cartas_sem_preco"]:
+            st.warning(
+                f"{resumo_colecao['cartas_sem_preco']} carta(s) sem preço "
+                "em R$ ficaram fora do total."
+            )
+
+        st.download_button(
+            "⬇️ Exportar coleção (JSON)",
+            data=_colecao_atual().exportar_json(),
+            file_name="minha-colecao-cardscan.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+
+        if st.session_state.get("confirmar_limpar_colecao"):
+            st.warning("Limpar a coleção inteira? Isso não tem volta.")
+            col_confirma, col_cancela = st.columns(2)
+            col_confirma.button(
+                "Sim, limpar tudo", key="confirmar_limpar_colecao_btn",
+                use_container_width=True, on_click=_limpar_colecao,
+            )
+            if col_cancela.button(
+                "Cancelar", key="cancelar_limpar_colecao",
+                use_container_width=True,
+            ):
+                st.session_state["confirmar_limpar_colecao"] = False
+                st.rerun()
+        elif st.button(
+            "🗑️ Limpar coleção", key="limpar_colecao",
+            use_container_width=True,
+        ):
+            st.session_state["confirmar_limpar_colecao"] = True
+            st.rerun()
+
+    arquivo_colecao = st.file_uploader(
+        "Importar uma coleção exportada em JSON",
+        type=["json"], key="importar_colecao_json",
+    )
+    if arquivo_colecao is not None and st.button(
+        "📥 Importar coleção do arquivo", key="importar_colecao",
+        use_container_width=True,
+    ):
+        try:
+            _, importados = _colecao_atual().importar_json(
+                arquivo_colecao.getvalue()
+            )
+        except colecao.ColecaoInvalida as erro:
+            st.error(
+                str(erro) + " Sua coleção atual não foi alterada."
+            )
+        except Exception:
+            st.error(
+                "Não consegui importar agora. Sua coleção atual não foi alterada."
+            )
+        else:
+            st.session_state["mensagem_colecao_aba"] = (
+                "sucesso",
+                f"{importados} item(ns) importado(s) para a coleção, "
+                "somando nas quantidades que já existiam.",
             )
             st.rerun()
 

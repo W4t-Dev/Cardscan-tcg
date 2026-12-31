@@ -9,8 +9,8 @@ do dia (Frankfurter), com o valor em US$ como referência.
 
 **👉 [Abrir o CardScan TCG ao vivo](https://w4t-dev-cardscan-tcg-app-bihhke.streamlit.app/)**
 
-Busque uma carta de Magic ou Pokémon, veja o preço em reais e monte e salve
-seus decks — direto do navegador, inclusive no celular.
+Busque uma carta de Magic ou Pokémon, veja o preço em reais, salve na sua
+coleção e monte seus decks — direto do navegador, inclusive no celular.
 
 ## Identificar pela câmera
 
@@ -98,6 +98,30 @@ importar de volta no próprio app, inclusive em outro aparelho. A lista
 mora só na sessão do navegador — se fechar ou recarregar a página sem
 exportar, ela some. O app avisa isso na tela.
 
+## Minha coleção
+
+Na v1.5.0 entrou a coleção salva. Depois de fotografar ou buscar uma
+carta e conferir se é ela mesmo, toque em **“Salvar na coleção”** — ela
+entra com quantidade, edição, número, raridade, jogo e o **preço em R$
+do momento em que foi salva**, então o total não muda sozinho quando a
+cotação muda. Também dá para salvar a **lista do scan em lote inteira**
+de uma vez. A mesma carta salva de novo soma na quantidade, sem repetir
+a linha, e tocar duas vezes na mesma leitura não salva em dobro.
+
+Na aba **Coleção** dá para buscar pelo nome ou edição, filtrar por jogo,
+ajustar a quantidade, remover um item, limpar tudo (com confirmação) e
+ver o **valor total** em R$. Carta sem preço entra na coleção igual, mas
+fica fora do total, e o app avisa quantas estão sem preço.
+
+A coleção mora num banco **SQLite** (`src/colecao.py`). Sendo honesto
+sobre o limite: nesta demonstração no Streamlit Cloud, esse banco é um
+arquivo temporário da instância — **pode resetar** num redeploy ou
+reinício, sem conta/login e sem sincronização entre aparelhos. O jeito
+durável de guardar é **exportar o JSON** da coleção e **importar** de
+volta quando precisar, inclusive em outro aparelho. A importação confere
+o arquivo inteiro antes de gravar, soma nas quantidades que já existem
+e, se o arquivo for inválido, não apaga nem altera a coleção atual.
+
 ## Meus decks
 
 Na aba **Decks** você pode **salvar seus decks com nome** (Magic ou Pokémon),
@@ -128,7 +152,9 @@ indisponível, sem inventar valor.
 - [x] V2.1 — OCR também do número da coleção, com busca da edição exata
 - [x] V3 — OpenCV: detectar e endireitar a carta na foto (perspectiva + canais de cor p/ carta dourada)
 - [x] Scan em lote: fotografar várias cartas seguidas, lista com total em R$, exportar CSV/JSON e importar de volta
-- [ ] V4 — Coleção pessoal em SQL com valor total
+- [x] V4 — Coleção pessoal em SQLite com valor total, exportar/importar JSON
+  (persistência limitada na demonstração, sem login; condição da carta e
+  cruzamento com decks ficam para depois)
 - [x] V5 (parcial) — Aba de decks: importar lista, curva de mana, cores/tipos e preço total
 - [x] Meus decks: salvar com nome, abrir, excluir, exportar e importar em JSON
 - [ ] V6 — API em FastAPI + frente em React
@@ -153,7 +179,7 @@ Testes (lógica pura, sem rede): `python -m pytest tests/`
 
 ## Tecnologias
 
-Python · Streamlit · Requests · Pillow · OpenCV · Tesseract OCR · (em breve) SQLite, FastAPI
+Python · Streamlit · SQLite · Requests · Pillow · OpenCV · Tesseract OCR · (em breve) FastAPI
 
 ## Sobre
 
