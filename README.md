@@ -2,8 +2,10 @@
 
 Identificador de cartas de **Pokémon** e **Magic: The Gathering**: busque pelo
 nome ou **fotografe a carta com a câmera do celular** e veja edição, raridade,
-imagem oficial e preço de mercado em **reais (R$)**, convertido pela cotação
-do dia (Frankfurter), com o valor em US$ como referência.
+imagem oficial, o preço em **reais (R$)** convertido pela cotação do dia
+(Frankfurter), com o valor em US$ como referência, e o **preço no Brasil**
+(menor preço à venda na [MYP Cards](https://mypcards.com)), um do lado do
+outro, cada um com a fonte.
 
 ## 🚀 Demonstração ao vivo
 
@@ -122,6 +124,34 @@ volta quando precisar, inclusive em outro aparelho. A importação confere
 o arquivo inteiro antes de gravar, soma nas quantidades que já existem
 e, se o arquivo for inválido, não apaga nem altera a coleção atual.
 
+## Preço no Brasil
+
+Na v1.6.0 entrou o **preço brasileiro de verdade**, do lado do preço
+convertido — um não substitui o outro. O convertido continua sendo o que
+entra na lista e na coleção; o brasileiro é referência de mercado aqui:
+o **menor preço à venda** daquela edição na
+[MYP Cards](https://mypcards.com), com a condição da cópia mais barata
+(NM, SP, MP...) e a data da consulta.
+
+A fonte foi escolhida pesquisando as opções daqui. A LigaMagic e a
+LigaPokémon não têm API pública oficial para terceiros — quem vende esses
+dados raspa os sites da Liga, e raspar por conta própria esbarra nos
+termos deles, então ficou de fora (só com parceria/autorização um dia).
+A MYP Cards tem [API pública documentada](https://mypcards.github.io/mypcards-api/):
+sem cadastro nem chave ela já devolve o menor preço em R$, com o limite de
+10 consultas por minuto e 300 por dia por IP — por isso o app consulta uma
+vez por carta e guarda o resultado em cache. O detalhe por idioma/impressão
+em condição NM e limites maiores pedem um token (conta + solicitação
+aprovada em [mypcards.com/acesso-api](https://mypcards.com/acesso-api));
+se um dia houver token, é só pôr `MYPCARDS_API_TOKEN` nos secrets do app,
+sem mudar código.
+
+O casamento é exigente de propósito: o preço só aparece se a impressão
+bater (número do colecionador e/ou edição). Se ninguém estiver vendendo
+aquela edição, ou se não der para casar com segurança, o app avisa numa
+linha e mostra só o convertido — nunca empresta o preço de outra edição
+nem inventa valor.
+
 ## Meus decks
 
 Na aba **Decks** você pode **salvar seus decks com nome** (Magic ou Pokémon),
@@ -157,6 +187,9 @@ indisponível, sem inventar valor.
   cruzamento com decks ficam para depois)
 - [x] V5 (parcial) — Aba de decks: importar lista, curva de mana, cores/tipos e preço total
 - [x] Meus decks: salvar com nome, abrir, excluir, exportar e importar em JSON
+- [x] Preço no Brasil: menor preço à venda na MYP Cards (API pública
+  oficial), do lado do convertido, com fonte/data/condição; LigaMagic/
+  LigaPokémon só com parceria, pois não têm API pública para terceiros
 - [ ] V6 — API em FastAPI + frente em React
 - [x] Preparação para publicação no Streamlit Cloud (cache, tratamento de erro de API, testes)
 - [x] Publicação no Streamlit Cloud e link de demonstração

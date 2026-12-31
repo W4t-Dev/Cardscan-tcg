@@ -12,7 +12,7 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src import busca, colecao, cotacao, deck, decks_salvos, imagem, lista_scan, magic, ocr, pokemon
+from src import busca, colecao, cotacao, deck, decks_salvos, imagem, lista_scan, magic, ocr, pokemon, preco_br
 from src import recarregar as _recarregar
 
 # O Streamlit Cloud reexecuta este app.py a cada deploy, mas mantém os
@@ -29,13 +29,14 @@ try:
             "src.carta", "src.correcao", "src.http", "src.ocr", "src.busca",
             "src.cotacao", "src.imagem", "src.magic", "src.pokemon",
             "src.deck", "src.decks_salvos", "src.lista_scan", "src.colecao",
+            "src.preco_br",
         )
         if nome in _sys.modules
     ])
 except Exception:
     pass
 
-VERSAO_APP = "1.5.0"
+VERSAO_APP = "1.6.0"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -354,6 +355,103 @@ def preco_principal(preco_usd):
     """R$ como principal; US$ se não houver cotação."""
     em_reais = cotacao.converter(preco_usd, COTACAO)
     return cotacao.formatar_brl(em_reais) if em_reais is not None else cotacao.formatar_usd(preco_usd)
+
+
+class PrecoBRIndisponivel(Exception):
+    """Sem preço BR agora: levantar impede o cache de guardar a falha."""
+
+
+def _token_mypcards():
+    """Token opcional da MYP Cards (secrets/ambiente); sem ele funciona igual."""
+    try:
+        token = st.secrets.get("MYPCARDS_API_TOKEN")
+    except Exception:
+        token = None
+    return token or os.environ.get("MYPCARDS_API_TOKEN") or ""
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def preco_br_cache(jogo: str, nome: str, edicao: str, numero: str,
+                   _versao: int = 1):
+    """Preço no Brasil com cache de 6h só do sucesso (limite da API:
+    sem token, 10/min e 300/dia por IP — o IP da nuvem é compartilhado).
+    Sem oferta/falha levanta e não fica cacheado; quem chama guarda o
+    resultado na sessão da carta para não repetir a chamada a cada
+    recarregamento da página."""
+    buscar = getattr(preco_br, "buscar_preco_br", None)
+    if buscar is None:  # módulo antigo em memória na nuvem
+        raise PrecoBRIndisponivel("modulo_antigo")
+    resultado = buscar(
+        jogo, nome, edicao=edicao or None, numero=numero or None,
+        token=_token_mypcards(),
+    )
+    if resultado.get("status") != "ok":
+        raise PrecoBRIndisponivel(resultado.get("status") or "indisponivel")
+    return resultado["preco"]
+
+
+def _preco_br_da_ultima(ultima, carta):
+    """Resultado do preço BR desta carta, consultado uma vez por busca."""
+    if "preco_br_resultado" not in ultima:
+        try:
+            preco = preco_br_cache(
+                carta.jogo, carta.nome, carta.edicao or "",
+                carta.numero or "", _versao=1,
+            )
+            ultima["preco_br_resultado"] = ("ok", preco)
+        except PrecoBRIndisponivel as erro:
+            ultima["preco_br_resultado"] = (str(erro) or "indisponivel", None)
+        except Exception:
+            ultima["preco_br_resultado"] = ("indisponivel", None)
+    return ultima["preco_br_resultado"]
+
+
+def mostrar_preco_br(coluna, ultima, carta):
+    """Preço brasileiro ao lado do convertido, com fonte e data.
+
+    Não substitui o convertido nem entra no total da lista/coleção:
+    é o menor preço à venda no Brasil (MYP Cards), com a condição da
+    cópia mais barata. Sem casamento seguro, uma linha honesta.
+    """
+    status, preco = _preco_br_da_ultima(ultima, carta)
+    if status == "ok" and preco is not None:
+        coluna.metric(
+            "🇧🇷 Preço no Brasil",
+            cotacao.formatar_brl(preco.valor_brl),
+        )
+        partes = ["menor preço à venda"]
+        if preco.condicao:
+            partes.append(f"condição {preco.condicao}")
+        menor_nm = preco.menor_nm
+        if menor_nm:
+            partes.append(
+                f"NM a partir de {cotacao.formatar_brl(menor_nm[0])}"
+            )
+        data = preco_br.formatar_data(preco.data_consulta)
+        if data:
+            partes.append(f"consultado em {data}")
+        coluna.caption(
+            " · ".join(partes)
+            + f" · fonte: [MYP Cards]({preco.link or preco_br.LINK_FONTE})"
+        )
+    elif status == "sem_oferta":
+        coluna.caption(
+            "🇧🇷 Preço no Brasil: ninguém vendendo esta edição agora na "
+            f"[MYP Cards]({preco_br.LINK_FONTE}). O preço acima é o "
+            "convertido do dólar."
+        )
+    elif status == "nao_encontrado":
+        coluna.caption(
+            "🇧🇷 Preço no Brasil: não achei esta edição na "
+            f"[MYP Cards]({preco_br.LINK_FONTE}) para casar o preço "
+            "com segurança. O preço acima é o convertido do dólar."
+        )
+    else:
+        coluna.caption(
+            "🇧🇷 Preço no Brasil indisponível no momento "
+            f"([MYP Cards]({preco_br.LINK_FONTE})). O preço acima é o "
+            "convertido do dólar."
+        )
 
 
 
@@ -779,15 +877,19 @@ with aba_busca:
         col_dados.markdown(f"<h2>{carta.nome}</h2>{selos}", unsafe_allow_html=True)
         m1, m2 = col_dados.columns(2)
         if carta.preco_usd:
-            m1.metric("💰 Preço de mercado", preco_principal(carta.preco_usd))
+            m1.metric("💰 Preço convertido", preco_principal(carta.preco_usd))
             if COTACAO:
-                m1.caption(f"≈ {cotacao.formatar_usd(carta.preco_usd)}")
+                m1.caption(
+                    f"≈ {cotacao.formatar_usd(carta.preco_usd)} "
+                    "convertido pela cotação do dia"
+                )
         else:
-            m1.metric("💰 Preço de mercado", "Indisponível")
+            m1.metric("💰 Preço convertido", "Indisponível")
             fonte = getattr(carta, "fonte", None) or "a fonte consultada"
             m1.caption(f"Sem preço nesta fonte ({fonte}).")
         if carta.numero:
             m2.metric("🔢 Número", carta.numero)
+        mostrar_preco_br(col_dados, ultima, carta)
         # Aviso discreto se a edição pedida não foi a encontrada.
         parse = getattr(ocr, "parse_numero_edicao", None)
         info_pedida = parse(ultima["numero_pedido"], ultima["jogo_buscado"]) if parse else None
