@@ -1,5 +1,7 @@
 # CardScan TCG
 
+[![CI](https://github.com/W4t-Dev/Cardscan-tcg/actions/workflows/ci.yml/badge.svg)](https://github.com/W4t-Dev/Cardscan-tcg/actions/workflows/ci.yml)
+
 Identificador de cartas de **Pokémon** e **Magic: The Gathering**: busque pelo
 nome ou **fotografe a carta com a câmera do celular** e veja edição, raridade,
 imagem oficial, o preço em **reais (R$)** convertido pela cotação do dia
@@ -196,7 +198,9 @@ indisponível, sem inventar valor.
 - [x] Preço no Brasil: menor preço à venda na MYP Cards (API pública
   oficial), do lado do convertido, com fonte/data/condição; LigaMagic/
   LigaPokémon só com parceria, pois não têm API pública para terceiros
-- [ ] V6 — API em FastAPI + frente em React
+- [x] CI no GitHub Actions (testes a cada push/PR) e Dockerfile do app
+- [ ] V6 — API em FastAPI + frente em React (a API já começou: saúde e
+  busca de carta reaproveitando o mesmo núcleo do app; falta a frente)
 - [x] Preparação para publicação no Streamlit Cloud (cache, tratamento de erro de API, testes)
 - [x] Publicação no Streamlit Cloud e link de demonstração
 
@@ -208,6 +212,42 @@ streamlit run app.py
 ```
 
 Testes (lógica pura, sem rede): `python -m pytest tests/`
+(instale antes `pip install -r requirements-dev.txt`, que junta app,
+API e ferramentas de teste). A cada push e pull request, o GitHub
+Actions roda a mesma suíte sozinho — o selo no topo deste README
+mostra se está verde.
+
+Com Docker, sem instalar nada na máquina:
+
+```bash
+docker build -t cardscan-tcg .
+docker run --rm -p 8501:8501 cardscan-tcg
+```
+
+Depois abra http://localhost:8501. A imagem já traz o Tesseract com
+português, que o scanner usa para ler a carta.
+
+## API (FastAPI)
+
+Começo da V6: a mesma busca do app, devolvendo JSON, sem tela. Ela
+reaproveita os adaptadores de `src/` e a busca com fallback (edição
+exata, depois nome, depois o outro jogo). As dependências ficam em
+`requirements-api.txt`, separadas, para a demonstração no Streamlit
+Cloud não carregar peso à toa.
+
+```bash
+pip install -r requirements-api.txt
+uvicorn api.main:app --reload
+```
+
+- `GET /saude` — confere se a API subiu
+- `GET /cartas/buscar?nome=Sol+Ring&jogo=magic` — busca uma carta
+  (`jogo` aceita `magic`, `pokemon` ou `auto`; `numero`, `total` e
+  `codigo` são opcionais, para pedir a edição exata)
+- `GET /docs` — documentação interativa para testar no navegador
+
+Carta que não existe responde 404; API do jogo fora do ar responde
+502, sem fingir que a carta não existe.
 
 ## Publicar no Streamlit Cloud
 
@@ -218,7 +258,8 @@ Testes (lógica pura, sem rede): `python -m pytest tests/`
 
 ## Tecnologias
 
-Python · Streamlit · SQLite · Requests · Pillow · OpenCV · Tesseract OCR · (em breve) FastAPI
+Python · Streamlit · FastAPI · SQLite · Requests · Pillow · OpenCV ·
+Tesseract OCR · Docker · GitHub Actions
 
 ## Sobre
 

@@ -1,0 +1,25 @@
+# O que não precisa entrar na imagem do app Streamlit.
+.git
+.github
+.pytest_cache
+.venv
+__pycache__
+*.pyc
+
+# Testes, API e material de desenvolvimento ficam fora da imagem.
+tests/
+api/
+teste_manual.py
+requirements-api.txt
+requirements-dev.txt
+
+# Prints do README e bancos locais da coleção.
+print-*.png
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+.env

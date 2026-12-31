@@ -1,0 +1,8 @@
+# Dependências só da API FastAPI (api/main.py).
+# Ficam separadas do requirements.txt de propósito: o Streamlit Cloud
+# instala aquele arquivo, e a demonstração não precisa carregar
+# FastAPI/Uvicorn. A API reaproveita src/magic.py, src/pokemon.py e
+# src/busca.py, que só pedem requests — sem Streamlit, sem OpenCV.
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+requests>=2.32,<3

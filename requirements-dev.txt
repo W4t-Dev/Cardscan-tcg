@@ -1,0 +1,6 @@
+# Dependências para desenvolver e rodar os testes (é o que o CI instala).
+# Junta o app, a API e as ferramentas de teste num arquivo só.
+-r requirements.txt
+-r requirements-api.txt
+pytest>=8,<10
+httpx>=0.27,<1
