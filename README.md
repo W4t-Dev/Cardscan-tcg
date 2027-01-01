@@ -34,23 +34,26 @@ confiável, o app pede outra foto em vez de preencher com lixo.
 Para ler bem: boa luz, sem brilho de sleeve e carta ocupando boa parte
 da tela. Pode estar um pouco inclinada, ele endireita.
 
-### Reforço com IA de visão (opcional)
+### Leitura com IA de visão (opcional, vira a principal)
 
-Quando a leitura comum não é confiável — arte cheia, dourado, reflexo —
-o app pode pedir ajuda a um modelo de visão da Groq
-(qwen/qwen3.8-27b). Isso acontece sozinho uma vez por foto, ou tocando
-em "Ler com IA". A resposta da IA passa pela mesma conferência no
-catálogo: só preenche o nome se casar com carta de verdade; se não
-casar, vira sugestão para tocar ou aviso honesto. IA não inventa carta
-aqui.
+Com a chave ligada, quem lê a foto primeiro é um modelo de visão da
+Groq (qwen/qwen3.8-27b): nome, jogo, número da edição no rodapé e
+código da coleção, tudo de uma vez — é o que mais ajuda a acertar a
+edição exata, principalmente em arte cheia, dourado e reflexo, onde o
+leitor comum sofre. É uma chamada por foto; o botão "Reler com IA"
+lê a mesma foto de novo se eu quiser. A resposta passa pela mesma
+conferência no catálogo: só preenche nome e número se casar com carta
+de verdade; se não casar, vira sugestão para tocar ou aviso honesto,
+e o leitor comum entra como reserva. IA não inventa carta aqui.
 
 Essa parte é opcional e vem desligada. Para ligar, a chave gratuita da
 Groq vai nos Secrets do Streamlit Cloud como `GROQ_API_KEY` — nunca no
 código. O plano gratuito tem limite: cerca de 100 leituras por dia
-neste uso. Se bater no limite, o app avisa e segue com o leitor comum.
-Sem chave, funciona igual, só com o leitor comum. Quem já tiver chave
-do Hugging Face (`HF_TOKEN`) também pode usar: ela fica como
-alternativa, e a Groq tem prioridade quando as duas existem.
+neste uso. Se bater no limite, ou a IA falhar, o app avisa e usa o
+leitor comum de reserva. Sem chave, funciona como antes, só com o
+leitor comum. Quem já tiver chave do Hugging Face (`HF_TOKEN`) também
+pode usar: ela fica como alternativa, e a Groq tem prioridade quando
+as duas existem.
 
 ### Quanto acerta, medido
 
@@ -138,7 +141,7 @@ uvicorn api.main:app --reload
 
 - [x] Busca por nome nos dois jogos, com preço em reais
 - [x] Identificar pela foto, com OCR e correção pelo catálogo
-- [x] Reforço opcional com IA de visão, validado no catálogo
+- [x] Leitura opcional com IA de visão (nome + edição), validada no catálogo, com OCR de reserva
 - [x] Leitura do número do rodapé e edição exata
 - [x] OpenCV para detectar e endireitar a carta
 - [x] Scan em lote, com lista, total e exportação
@@ -153,8 +156,8 @@ uvicorn api.main:app --reload
 
 ## Tecnologias
 
-Python, Streamlit, FastAPI, SQLite, OpenCV, Tesseract OCR, Hugging Face
-(opcional), Docker e GitHub Actions.
+Python, Streamlit, FastAPI, SQLite, OpenCV, Tesseract OCR, Groq
+(opcional, leitura da foto com IA), Docker e GitHub Actions.
 
 Projeto meu, Igor Costa ([@W4t-Dev](https://github.com/W4t-Dev)). Os
 dados e imagens das cartas são dos donos deles; aqui eu só consulto as

@@ -1,19 +1,20 @@
-"""Leitura de carta por IA de visão, como reforço do OCR.
+"""Leitura de carta por IA de visão, como leitura principal da foto.
 
-O OCR clássico continua sendo o caminho principal. Este módulo só entra
-quando a leitura vem fraca ou quando a pessoa toca em "Ler com IA".
+Com chave configurada, a IA lê primeiro nome, jogo, número da edição
+no rodapé e código da coleção. O OCR clássico vira reserva: só entra
+se a IA falhar, der erro/limite, não confirmar o nome no catálogo ou
+se não houver chave (aí o app funciona como antes, só com OCR).
 
 Provedor principal: Groq, pela API OpenAI-compatível, com o modelo
 qwen/qwen3.8-27b. O plano gratuito tem limite diário (cerca de 100
-leituras por dia neste uso); ao bater nele, o app avisa e segue com o
-OCR comum. O Hugging Face continua como alternativa para quem já tiver
-HF_TOKEN configurado, mas só é usado se não houver chave da Groq.
+leituras por dia neste uso); ao bater nele, o app avisa e usa o OCR
+de reserva. O Hugging Face continua como alternativa para quem já
+tiver HF_TOKEN configurado, mas só é usado se não houver chave da Groq.
 
 As chaves nunca ficam no código: vêm dos secrets do Streamlit ou do
 ambiente (GROQ_API_KEY / HF_TOKEN). Os modelos podem ser trocados sem
 mexer no código com GROQ_MODEL / HF_MODEL (secrets/ambiente), caso um
-provedor deixe de servir o padrão. Sem chave, o app funciona exatamente
-como antes.
+provedor deixe de servir o padrão.
 """
 import base64
 import io
@@ -44,14 +45,27 @@ TIMEOUT_PADRAO = 45
 LADO_MAXIMO = 1600
 
 PROMPT = (
-    "Você está vendo a foto de uma carta de Pokémon ou Magic: The Gathering. "
-    "Leia somente o que está impresso na carta principal da foto. "
-    "Responda APENAS com um JSON válido, sem markdown e sem explicação, "
-    "neste formato: {\"nome\": \"nome exato impresso no topo da carta ou null\", "
-    "\"numero_edicao\": \"número impresso no rodapé, como 152/128 ou "
-    "M21 270, ou null\", \"jogo\": \"Pokémon, Magic ou null\"}. "
-    "Não chute: se não conseguir ler o nome com segurança, use null. "
-    "Não invente carta que não esteja na foto."
+    "Você está vendo a foto de uma carta de Pokémon ou Magic: The "
+    "Gathering. Leia somente o que está impresso na carta principal "
+    "da foto (a maior, no centro; ignore cartas vizinhas cortadas). "
+    "Olhe com atenção para quatro coisas: (1) o jogo, Pokémon ou "
+    "Magic; (2) o nome exato impresso no topo da carta, com acentos, "
+    "apóstrofo e sufixo como ex, GX ou V se houver — não confunda com "
+    "o tipo da carta (Supporter, Treinador, Item, Básico); (3) o "
+    "número da edição impresso no rodapé, nos cantos inferiores — em "
+    "Pokémon costuma ser como 152/128 ou 108/084, preserve zeros à "
+    "esquerda e letra final se houver; em Magic é o número do "
+    "colecionador, como 270; (4) o código curto da coleção perto do "
+    "número, como PBL ou M21, se estiver visível. Não confunda o "
+    "número da edição com PS/HP, dano de ataque, ano, número do "
+    "ilustrador ou texto das regras. Responda APENAS com um JSON "
+    "válido, sem markdown e sem explicação, neste formato: "
+    "{\"nome\": \"nome exato ou null\", \"jogo\": \"Pokémon, Magic ou "
+    "null\", \"numero_edicao\": \"152/128, 108/084, 270 ou null\", "
+    "\"codigo_colecao\": \"PBL, M21 ou null\"}. Cada campo é "
+    "independente: se ler o nome mas não o número, preencha o nome e "
+    "use null no número. Não chute nenhum campo: sem segurança, use "
+    "null. Não invente carta que não esteja na foto."
 )
 
 
@@ -144,7 +158,7 @@ def montar_payload(conteudo, modelo=MODELO_PADRAO):
             }
         ],
         "temperature": 0,
-        "max_tokens": 120,
+        "max_tokens": 160,
     }
 
 
@@ -168,15 +182,16 @@ def _texto_resposta(dados):
 
 
 def interpretar_resposta(texto):
-    """Extrai {nome, numero_edicao, jogo} do texto da IA, com limpeza.
+    """Extrai {nome, jogo, numero_edicao, codigo_colecao} da IA.
 
-    Aceita JSON puro ou cercado de markdown/texto. Nome vazio/"null" vira
-    None: a IA não pode inventar carta, e quem chama ainda valida o nome
-    contra o catálogo antes de preencher qualquer campo.
+    Aceita JSON puro ou cercado de markdown/texto. Campo vazio/"null"
+    vira None: a IA não pode inventar carta, e quem chama ainda valida
+    o nome contra o catálogo antes de preencher qualquer campo.
     """
     bruto = str(texto or "").strip()
     if not bruto:
-        return {"nome": None, "numero_edicao": None, "jogo": None}
+        return {"nome": None, "numero_edicao": None, "jogo": None,
+                "codigo_colecao": None}
     trecho = bruto
     inicio, fim = bruto.find("{"), bruto.rfind("}")
     if 0 <= inicio < fim:
@@ -194,11 +209,100 @@ def interpretar_resposta(texto):
             return None
         return valor[:limite]
 
+    jogo = limpar(dados.get("jogo"), limite=30)
+    if jogo:
+        jogo_norm = re.sub(r"[^a-z]", "", jogo.lower().replace("é", "e"))
+        if jogo_norm.startswith("pokemon"):
+            jogo = "Pokémon"
+        elif jogo_norm.startswith("magic"):
+            jogo = "Magic"
+        else:
+            jogo = None
+    codigo = limpar(dados.get("codigo_colecao"), limite=12)
+    if codigo:
+        codigo = re.sub(r"[^A-Za-z0-9]", "", codigo).upper() or None
+        if codigo and not re.search(r"[A-Z]", codigo):
+            codigo = None
     return {
         "nome": limpar(dados.get("nome")),
         "numero_edicao": limpar(dados.get("numero_edicao"), limite=30),
-        "jogo": limpar(dados.get("jogo"), limite=30),
+        "jogo": jogo,
+        "codigo_colecao": codigo,
     }
+
+
+def texto_numero_edicao(leitura):
+    """Texto do campo Número da edição a partir da leitura da IA.
+
+    Junta código da coleção e número sem duplicar: "PBL" + "108/084"
+    vira "PBL 108/084"; "M21" + "270" vira "M21 270"; se o número já
+    trouxer o código, mantém como veio. Sem número, devolve "".
+    """
+    leitura = leitura or {}
+    numero = str(leitura.get("numero_edicao") or "").strip()
+    if not numero:
+        return ""
+    codigo = str(leitura.get("codigo_colecao") or "").strip().upper()
+    if codigo and not numero.upper().startswith(codigo):
+        return f"{codigo} {numero}"
+    return numero
+
+
+def confirmar_leitura(resultado, sugestoes, normalizar):
+    """Valida a leitura da IA contra o catálogo (sugestões oficiais).
+
+    Só confirma com casamento exato de nome: devolve dict com
+    confirmado, nome oficial, jogo lido e texto do número da edição.
+    Sem casamento, confirmado=False e nada deve ser preenchido — a
+    tela mostra sugestões clicáveis ou aviso, e o OCR de reserva
+    assume. IA não inventa carta.
+    """
+    resultado = resultado or {}
+    nome = resultado.get("nome")
+    exata = None
+    if resultado.get("status") == "ok" and nome:
+        exata = next(
+            (s for s in (sugestoes or [])
+             if normalizar(s) == normalizar(nome)),
+            None,
+        )
+    return {
+        "confirmado": bool(exata),
+        "nome": exata,
+        "jogo": resultado.get("jogo"),
+        "numero_edicao": texto_numero_edicao(resultado) if exata else "",
+    }
+
+
+def deve_usar_ocr_reserva(tem_chave, confirmado):
+    """OCR clássico só como reserva.
+
+    Sem chave, ele é a leitura (app como antes). Com chave, só entra
+    se a IA não confirmou a carta no catálogo — falha, erro, limite
+    gratuito ou nome sem casamento.
+    """
+    return not tem_chave or not confirmado
+
+
+def obter_leitura_uma_vez(estado, foto_hash, ler, pedido=False):
+    """Uma chamada de IA por foto; botão de reler força outra.
+
+    `estado` é o session_state (ou dict nos testes) e `ler` é a
+    chamada que devolve o resultado. Recarregamento da página com a
+    mesma foto reaproveita o resultado guardado, sem gastar outra
+    chamada do limite gratuito.
+    """
+    if pedido:
+        estado.pop("ia_resultado", None)
+        estado.pop("ia_resultado_hash", None)
+        estado.pop("ia_aplicado_hash", None)
+    if estado.get("ia_resultado_hash") == foto_hash:
+        return estado.get("ia_resultado") or {}, False
+    resultado = ler()
+    estado["ia_resultado"] = resultado
+    estado["ia_resultado_hash"] = foto_hash
+    estado.pop("ia_pedido_hash", None)
+    return resultado, True
 
 
 def _mensagem_http(status, provedor=PROVEDOR_GROQ):
@@ -211,8 +315,8 @@ def _mensagem_http(status, provedor=PROVEDOR_GROQ):
         if status == 429:
             return (
                 "A leitura com IA bateu no limite gratuito da Groq "
-                "(cerca de 100 leituras por dia). O scanner comum "
-                "continua funcionando; tente a IA de novo mais tarde."
+                "(cerca de 100 leituras por dia). Vou tentar o leitor "
+                "comum de reserva; tente a IA de novo mais tarde."
             )
         if status == 404:
             return (
@@ -244,7 +348,7 @@ def _mensagem_http(status, provedor=PROVEDOR_GROQ):
 
 def ler_carta_ia(conteudo, token="", modelo=None, post=None,
                  timeout=TIMEOUT_PADRAO, provedor=PROVEDOR_GROQ):
-    """Lê nome/número da carta com IA. Nunca levanta exceção.
+    """Lê nome, jogo, número e código da carta com IA. Sem exceção.
 
     Devolve dict com status:
     - "nao_configurado": sem token (o app segue só com OCR);
@@ -258,7 +362,8 @@ def ler_carta_ia(conteudo, token="", modelo=None, post=None,
     if not token:
         return {
             "status": "nao_configurado", "nome": None,
-            "numero_edicao": None, "jogo": None, "modelo": modelo,
+            "numero_edicao": None, "jogo": None, "codigo_colecao": None,
+            "modelo": modelo,
             "provedor": provedor,
             "mensagem": "Leitura com IA não configurada (sem GROQ_API_KEY).",
         }
@@ -266,7 +371,8 @@ def ler_carta_ia(conteudo, token="", modelo=None, post=None,
     if payload is None:
         return {
             "status": "erro", "nome": None, "numero_edicao": None,
-            "jogo": None, "modelo": modelo, "provedor": provedor,
+            "jogo": None, "codigo_colecao": None,
+            "modelo": modelo, "provedor": provedor,
             "mensagem": "Não consegui preparar essa foto para a IA. Tente outra foto.",
         }
     chamar = post or requests.post
@@ -283,26 +389,30 @@ def ler_carta_ia(conteudo, token="", modelo=None, post=None,
     except requests.Timeout:
         return {
             "status": "erro", "nome": None, "numero_edicao": None,
-            "jogo": None, "modelo": modelo, "provedor": provedor,
+            "jogo": None, "codigo_colecao": None,
+            "modelo": modelo, "provedor": provedor,
             "mensagem": "A IA de visão demorou demais e não respondeu. Tente de novo.",
         }
     except requests.RequestException:
         return {
             "status": "erro", "nome": None, "numero_edicao": None,
-            "jogo": None, "modelo": modelo, "provedor": provedor,
+            "jogo": None, "codigo_colecao": None,
+            "modelo": modelo, "provedor": provedor,
             "mensagem": "Não consegui falar com a IA de visão agora. Tente de novo.",
         }
     except Exception:
         return {
             "status": "erro", "nome": None, "numero_edicao": None,
-            "jogo": None, "modelo": modelo, "provedor": provedor,
-            "mensagem": "A leitura com IA falhou agora. O scanner comum continua funcionando.",
+            "jogo": None, "codigo_colecao": None,
+            "modelo": modelo, "provedor": provedor,
+            "mensagem": "A leitura com IA falhou agora. Vou tentar o leitor comum de reserva.",
         }
     status_http = getattr(resposta, "status_code", 0)
     if status_http != 200:
         return {
             "status": "erro", "nome": None, "numero_edicao": None,
-            "jogo": None, "modelo": modelo, "provedor": provedor,
+            "jogo": None, "codigo_colecao": None,
+            "modelo": modelo, "provedor": provedor,
             "mensagem": _mensagem_http(status_http, provedor),
         }
     try:
@@ -314,14 +424,17 @@ def ler_carta_ia(conteudo, token="", modelo=None, post=None,
         return {
             "status": "sem_leitura", "nome": None,
             "numero_edicao": leitura["numero_edicao"],
-            "jogo": leitura["jogo"], "modelo": modelo, "provedor": provedor,
+            "jogo": leitura["jogo"],
+            "codigo_colecao": leitura["codigo_colecao"],
+            "modelo": modelo, "provedor": provedor,
             "mensagem": (
-                "A IA também não conseguiu ler o nome com segurança "
+                "A IA não conseguiu ler o nome com segurança "
                 "nessa foto. Tente mais perto, sem reflexo, ou digite o nome."
             ),
         }
     return {
         "status": "ok", "nome": leitura["nome"],
         "numero_edicao": leitura["numero_edicao"],
-        "jogo": leitura["jogo"], "modelo": modelo, "provedor": provedor, "mensagem": "",
+        "jogo": leitura["jogo"], "codigo_colecao": leitura["codigo_colecao"],
+        "modelo": modelo, "provedor": provedor, "mensagem": "",
     }

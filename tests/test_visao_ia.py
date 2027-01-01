@@ -1,9 +1,10 @@
 """Leitura com IA de visão (Groq principal, HF alternativa) — mock, sem rede.
 
-Casos: sem chave (app segue como hoje), resposta boa, resposta que não
-casa / sem nome, erro HTTP, timeout e erro de rede. A validação contra
-o catálogo mora na tela; aqui garantimos que a IA nunca inventa nome
-nem derruba o app.
+Com chave, a IA é a leitura principal (nome, jogo, número da edição e
+código da coleção) e o OCR clássico só entra de reserva. Casos: sem
+chave (só OCR), IA lê nome+número e confirma edição exata, IA falha e
+OCR assume, resposta sem casamento não inventa, uma chamada por foto
+com reler pelo botão, erro HTTP/limite, timeout e erro de rede.
 """
 import io
 import sys
@@ -15,7 +16,7 @@ from PIL import Image
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from src import visao_ia
+from src import correcao, visao_ia
 
 
 def _foto():
@@ -141,7 +142,7 @@ def test_limite_gratuito_groq_429_mensagem_amigavel():
     resultado = visao_ia.ler_carta_ia(_foto(), token="t", post=post)
     assert resultado["status"] == "erro"
     assert "limite gratuito da Groq" in resultado["mensagem"]
-    assert "scanner comum continua" in resultado["mensagem"]
+    assert "leitor comum de reserva" in resultado["mensagem"]
 
 
 def test_hugging_face_continua_como_alternativa():
@@ -184,3 +185,124 @@ def test_foto_invalida_nao_chama_api():
         post=lambda *a, **k: (_ for _ in ()).throw(AssertionError()),
     )
     assert resultado["status"] == "erro"
+
+
+def test_prompt_pede_nome_jogo_numero_e_codigo():
+    prompt = visao_ia.PROMPT
+    for trecho in ("nome exato", "jogo", "número da edição",
+                   "código curto da coleção", "152/128", "108/084",
+                   "codigo_colecao", "Não chute"):
+        assert trecho in prompt
+
+
+def test_ia_le_nome_numero_codigo_e_confirma_edicao_exata():
+    def post(*args, **kwargs):
+        return _resposta_texto(
+            '{"nome": "Gladion\'s Final Battle", "jogo": "Pokémon", '
+            '"numero_edicao": "108/084", "codigo_colecao": "PBL"}'
+        )
+
+    resultado = visao_ia.ler_carta_ia(_foto(), token="t", post=post)
+    assert resultado["status"] == "ok"
+    assert resultado["jogo"] == "Pokémon"
+    assert resultado["codigo_colecao"] == "PBL"
+    leitura = visao_ia.confirmar_leitura(
+        resultado, ["Gladion's Final Battle"], correcao.normalizar)
+    assert leitura["confirmado"] is True
+    assert leitura["nome"] == "Gladion's Final Battle"
+    # Número + código viram o texto do campo da edição exata.
+    assert leitura["numero_edicao"] == "PBL 108/084"
+    # Confirmou: OCR de reserva nem entra.
+    assert visao_ia.deve_usar_ocr_reserva(True, True) is False
+
+
+def test_ia_magic_numero_com_codigo_da_colecao():
+    resultado = {
+        "status": "ok", "nome": "Sol Ring", "jogo": "Magic",
+        "numero_edicao": "270", "codigo_colecao": "M21",
+    }
+    leitura = visao_ia.confirmar_leitura(
+        resultado, ["Sol Ring"], correcao.normalizar)
+    assert leitura["confirmado"] is True
+    assert leitura["numero_edicao"] == "M21 270"
+    # Código já dentro do número não duplica.
+    assert visao_ia.texto_numero_edicao(
+        {"numero_edicao": "M21 270", "codigo_colecao": "M21"}) == "M21 270"
+    assert visao_ia.texto_numero_edicao(
+        {"numero_edicao": None, "codigo_colecao": "PBL"}) == ""
+
+
+def test_ia_sem_casamento_nao_inventa_e_ocr_reserva_assume():
+    resultado = {
+        "status": "ok", "nome": "Carta Inventada", "jogo": "Pokémon",
+        "numero_edicao": "001/001", "codigo_colecao": "XXX",
+    }
+    leitura = visao_ia.confirmar_leitura(
+        resultado, ["Pikachu", "Mew ex"], correcao.normalizar)
+    assert leitura["confirmado"] is False
+    assert leitura["nome"] is None
+    assert leitura["numero_edicao"] == ""
+    assert visao_ia.deve_usar_ocr_reserva(True, False) is True
+
+
+def test_ia_falha_ou_limite_ocr_reserva_assume():
+    def post_limite(*args, **kwargs):
+        return RespostaFalsa(429, {"error": "rate limit"})
+
+    resultado = visao_ia.ler_carta_ia(_foto(), token="t", post=post_limite)
+    assert resultado["status"] == "erro"
+    leitura = visao_ia.confirmar_leitura(
+        resultado, ["Mew ex"], correcao.normalizar)
+    assert leitura["confirmado"] is False
+    assert visao_ia.deve_usar_ocr_reserva(
+        True, leitura["confirmado"]) is True
+
+
+def test_sem_chave_so_ocr_como_antes():
+    config = visao_ia.obter_configuracao(None, {})
+    assert config["token"] == ""
+    # Sem chave, OCR é a leitura; com chave e confirmação, ele não entra.
+    assert visao_ia.deve_usar_ocr_reserva(False, False) is True
+    assert visao_ia.deve_usar_ocr_reserva(False, True) is True
+    assert visao_ia.deve_usar_ocr_reserva(True, True) is False
+    assert visao_ia.deve_usar_ocr_reserva(True, False) is True
+
+
+def test_uma_chamada_por_foto_e_botao_rele():
+    estado = {}
+    chamadas = []
+
+    def ler():
+        chamadas.append(len(chamadas) + 1)
+        return {"status": "ok", "nome": "Mew ex"}
+
+    resultado, nova = visao_ia.obter_leitura_uma_vez(estado, "hash1", ler)
+    assert nova is True and resultado["nome"] == "Mew ex"
+    # Recarregar a página com a mesma foto não gasta outra chamada.
+    resultado, nova = visao_ia.obter_leitura_uma_vez(estado, "hash1", ler)
+    assert nova is False
+    assert chamadas == [1]
+    # Botão "Reler com IA" força leitura nova da mesma foto.
+    resultado, nova = visao_ia.obter_leitura_uma_vez(
+        estado, "hash1", ler, pedido=True)
+    assert nova is True
+    assert chamadas == [1, 2]
+    # Foto diferente lê de novo, uma vez.
+    visao_ia.obter_leitura_uma_vez(estado, "hash2", ler)
+    visao_ia.obter_leitura_uma_vez(estado, "hash2", ler)
+    assert chamadas == [1, 2, 3]
+
+
+def test_jogo_e_codigo_sao_normalizados():
+    leitura = visao_ia.interpretar_resposta(
+        '{"nome": "Mew ex", "jogo": "pokemon", '
+        '"numero_edicao": "152/128", "codigo_colecao": "30c"}'
+    )
+    assert leitura["jogo"] == "Pokémon"
+    assert leitura["codigo_colecao"] == "30C"
+    leitura = visao_ia.interpretar_resposta(
+        '{"nome": "Sol Ring", "jogo": "Magic: The Gathering", '
+        '"numero_edicao": "270", "codigo_colecao": "m21"}'
+    )
+    assert leitura["jogo"] == "Magic"
+    assert leitura["codigo_colecao"] == "M21"

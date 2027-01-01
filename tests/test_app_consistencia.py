@@ -78,7 +78,7 @@ def test_cache_ocr_e_marcador_de_versao_no_app():
     codigo = (RAIZ / "app.py").read_text(encoding="utf-8")
     # A versão precisa entrar na leitura guardada e nas sugestões; sem
     # isso, reenviar a mesma foto após deploy mostra o resultado antigo.
-    assert 'VERSAO_APP = "1.7.1"' in codigo
+    assert 'VERSAO_APP = "1.8.0"' in codigo
     assert 'getattr(ocr, "VERSAO_OCR", 0)' in codigo
     assert "_versao=VERSAO_OCR_ATUAL" in codigo
     assert "versao=VERSAO_OCR_ATUAL" in codigo
