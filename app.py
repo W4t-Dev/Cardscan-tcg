@@ -36,7 +36,7 @@ try:
 except Exception:
     pass
 
-VERSAO_APP = "1.6.4"
+VERSAO_APP = "1.6.5"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -788,9 +788,10 @@ with aba_busca:
                     correcao, "promover_candidato_exato", None)
                 if promover is not None:
                     candidatos_ocr = promover(candidatos_ocr, sugestoes)
-                # Fragmento curto sem casamento exato no catálogo não
-                # preenche o campo (foto do Mew ex leu "TES"): campo
-                # vazio + aviso gentil + sugestões clicáveis.
+                # Só evidência preenche o campo: fragmento curto
+                # ("TES") e ruído de arte/texto ("ralusartcadg")
+                # ficam fora; campo vazio + aviso gentil + só
+                # sugestões com evidência de verdade.
                 filtrar = getattr(
                     correcao, "filtrar_candidatos_confiaveis", None)
                 confiaveis = (
@@ -813,8 +814,10 @@ with aba_busca:
                         "Não consegui ler um nome confiável nessa foto. "
                         "Tente outra foto: mais perto, com a carta "
                         "ocupando quase toda a tela, sem reflexo e fora "
-                        "do sleeve se possível — ou toque numa sugestão "
-                        "abaixo, ou digite o nome."
+                        "do sleeve se possível"
+                        + (" — ou toque numa sugestão abaixo, "
+                           if sugestoes else " — ")
+                        + "ou digite o nome."
                     )
                 if sugestoes:
                     st.write("**Você quis dizer...?** Toque para buscar:")

@@ -162,6 +162,45 @@ def consultas_candidato(candidato):
     return resultado
 
 
+def _tokens_distintivos(texto):
+    return {
+        palavra for palavra in normalizar(texto).split()
+        if len(palavra) >= 4
+    }
+
+
+def _evidencia_sugestao(candidato, oficial):
+    """Evidência mínima para sugerir uma carta, não só parecença solta.
+
+    Reteste real do Mew ex (01/01/2027): leituras de arte/texto como
+    "lelétrans" e "Vocépode Roy" geravam Meltan/Eelektross/Heatran/
+    Roy/Good Rod com similaridade 0,60–0,67. Isso é ruído casando por
+    acaso com um catálogo enorme. Sugestão clicável precisa de
+    casamento exato, similaridade alta, fragmento de verdade
+    ("gico" dentro de "Tecnológico") ou palavra distintiva em comum
+    com similaridade razoável ("Icher Ghoul" -> "Sepulcher Ghoul").
+    """
+    if normalizar(candidato) == normalizar(oficial):
+        return True
+    if "//" in str(oficial or "") and any(
+            normalizar(candidato) == normalizar(face)
+            for face in str(oficial).split("//")):
+        return True
+    qualidade = similaridade(candidato, oficial)
+    if qualidade >= 0.72:
+        return True
+    if _pontos_fragmento(candidato, oficial) >= 0.62:
+        return True
+    tokens_candidato = set(normalizar(candidato).split())
+    tokens_oficial = set(normalizar(oficial).split())
+    if tokens_oficial and tokens_oficial <= tokens_candidato and \
+            _tokens_distintivos(oficial):
+        return True
+    return bool(
+        _tokens_distintivos(candidato) & _tokens_distintivos(oficial)
+    ) and qualidade >= 0.65
+
+
 def ordenar_sugestoes(candidatos, nomes_oficiais, limite=5, minimo=0.52):
     """Nomes oficiais mais parecidos com qualquer candidato, melhores antes.
 
@@ -170,7 +209,8 @@ def ordenar_sugestoes(candidatos, nomes_oficiais, limite=5, minimo=0.52):
     do candidato mais bem colocado vence: no teste com 100 cartas, a
     leitura principal era "The Revelations of Ezio" e uma variante
     posterior lia só "rat"; sem isso, "Rat" empatava em 1.0 e ganhava
-    no desempate alfabético.
+    no desempate alfabético. Parecença fraca sem evidência (ver
+    ``_evidencia_sugestao``) não vira sugestão aleatória.
     """
     candidatos = list(candidatos or [])
     pontuados = {}
@@ -183,6 +223,9 @@ def ordenar_sugestoes(candidatos, nomes_oficiais, limite=5, minimo=0.52):
             default=0.0,
         )
         if qualidade < minimo:
+            continue
+        if not any(_evidencia_sugestao(candidato, nome)
+                   for candidato in candidatos):
             continue
         exato_em = next(
             (i for i, candidato in enumerate(candidatos)
@@ -279,21 +322,165 @@ def eh_fragmento_curto(nome):
     return 0 < len(letras) <= 3
 
 
-def filtrar_candidatos_confiaveis(candidatos, sugestoes):
-    """Quem pode preencher o campo Nome da carta (bug "TES", 01/01/2027).
+_CONECTORES_NOME = {
+    "a", "an", "and", "da", "das", "de", "do", "dos", "e", "em", "in",
+    "no", "o", "of", "on", "os", "the", "to", "um", "uma",
+}
+_SUFIXOS_NOME = {"ex", "gx", "v", "vmax", "vstar", "break", "prime"}
+# Começo/pedaço de frase do texto da carta, não nome. "Vocépode Roy"
+# veio do texto do Mew ex ("Você pode trocar este Pokémon...").
+_PALAVRAS_TEXTO_CARTA = {
+    "voce", "pode", "durante", "quando", "este", "esta", "esse",
+    "essa", "seu", "sua", "seus", "suas", "trocar", "banco",
+    "turno", "ataque", "ataques", "habilidade",
+}
 
-    Fotografar o Mew ex 152/128 preencheu o campo com "TES":
-    fragmento curto pontua alto no OCR, mas não é nome. Regra:
-    leitura completa sempre pode preencher; fragmento de até 3
-    letras só pode se casar exatamente com carta real sugerida
-    pelo catálogo ("Mew" sim, "TES" não). Se nada passar, devolve
-    [] e a interface deixa o campo vazio com aviso gentil e as
-    sugestões clicáveis, em vez de preencher com lixo.
-    """
-    oficiais = {normalizar(s) for s in (sugestoes or []) if str(s).strip()}
+
+def _palavras_originais(nome):
     return [
-        candidato for candidato in (candidatos or [])
-        if any(c.isalpha() for c in normalizar(candidato))
-        and (not eh_fragmento_curto(candidato)
-             or normalizar(candidato) in oficiais)
+        palavra.strip(".,;:!?()[]{}\"'“”‘’")
+        for palavra in str(nome or "").split()
+        if any(c.isalpha() for c in palavra)
     ]
+
+
+def parece_ruido_nome(nome):
+    """Leitura com cara de arte/texto da carta, não de nome.
+
+    Casos reais do Mew ex: "ralusartcadg" (palavra longa toda em
+    minúsculas), "lelétrans", "Vocépode Roy" (frase colada) e
+    "SPokento" (caixa misturada). Nome impresso vem em título,
+    maiúsculas ou com sufixo conhecido ("Mew ex"); leitura toda em
+    minúsculas só se salva casando com o catálogo.
+    """
+    palavras = _palavras_originais(nome)
+    if not palavras:
+        return True
+    normalizadas = [normalizar(p) for p in palavras]
+    junto = "".join(normalizadas)
+    if "vocepode" in junto or "vocêpode" in str(nome).lower():
+        return True
+    if len(palavras) >= 2 and sum(
+            p in _PALAVRAS_TEXTO_CARTA for p in normalizadas) >= 2:
+        return True
+    if normalizadas[0] in {"durante", "quando", "voce"}:
+        return True
+    for palavra in palavras:
+        letras = [c for c in palavra if c.isalpha()]
+        if len(letras) >= 3 and letras[0].isupper() \
+                and letras[1].isupper() and any(c.islower() for c in letras[2:]):
+            return True  # "SPokento": duas maiúsculas e depois minúsculas
+        # Maiúscula no meio sem ser Mc/Mac/apóstrofo: caixa de ruído.
+        if re.search(r"[a-zà-öø-ÿ][A-ZÀ-ÖØ-Þ]", palavra) and not re.match(
+                r"(?:Mc|Mac)[A-Z]", palavra):
+            return True
+    conteudo = [
+        (original, normalizada)
+        for original, normalizada in zip(palavras, normalizadas)
+        if normalizada not in _CONECTORES_NOME
+        and normalizada not in _SUFIXOS_NOME
+    ]
+    if not conteudo:
+        return True
+    # Sufixo conhecido salva nome curto ("mew ex"); sem ele, conteúdo
+    # todo em minúsculas é leitura de texto/arte até prova do catálogo.
+    tem_sufixo = any(p in _SUFIXOS_NOME for p in normalizadas)
+    if all(original == original.lower() for original, _ in conteudo) \
+            and not tem_sufixo:
+        return True
+    # Palavra de conteúdo em minúsculas no meio de nome em título
+    # ("depa Darkrai EX") só vale com similaridade alta no catálogo.
+    if any(original == original.lower() and len(normalizada) >= 3
+           for original, normalizada in conteudo) and not tem_sufixo:
+        return True
+    letras = [c for c in normalizar(nome) if c.isalpha()]
+    if letras:
+        vogais = sum(c in "aeiou" for c in letras)
+        if vogais / len(letras) < 0.16 or vogais / len(letras) > 0.78:
+            return True
+    if re.search(r"[^aeiou\s]{5,}", normalizar(nome)):
+        return True
+    return False
+
+
+def estrutura_plausivel_nome(nome):
+    """Estrutura de nome impresso: título/maiúsculas/sufixo conhecido."""
+    if parece_ruido_nome(nome):
+        return False
+    palavras = _palavras_originais(nome)
+    if not 1 <= len(palavras) <= 6:
+        return False
+    for palavra in palavras:
+        normalizada = normalizar(palavra)
+        if normalizada in _CONECTORES_NOME or normalizada in _SUFIXOS_NOME:
+            continue
+        letras = [c for c in palavra if c.isalpha()]
+        if not letras:
+            continue
+        if len(letras) == 1 and letras[0].isupper():
+            continue
+        if all(c.isupper() for c in letras):
+            continue
+        # Título, incluindo Gladion's, Ho-Oh, Mc/Mac e Mew.
+        if letras[0].isupper() and all(
+                c.islower() or (i > 0 and letras[i - 1] in "'-")
+                for i, c in enumerate(letras[1:], start=1)):
+            continue
+        if re.match(r"(?:Mc|Mac)[A-Z][a-zà-öø-ÿ]+$", palavra):
+            continue
+        return False
+    return any(len(normalizar(p)) >= 3 for p in palavras)
+
+
+def filtrar_candidatos_confiaveis(candidatos, sugestoes):
+    """Quem pode preencher o campo Nome da carta.
+
+    Dois bugs reais do Mew ex 152/128 (01/01/2027): primeiro "TES"
+    (fragmento curto), depois "ralusartcadg" (leitura longa da
+    arte/texto) preencheram o campo, com sugestões aleatórias.
+    Regra agora é por evidência: casamento exato ou similaridade
+    alta com o catálogo sempre preenche; sem isso, só preenche
+    estrutura plausível de nome e, quando o catálogo respondeu,
+    com palavra conhecida/parecença razoável. Ruído não preenche:
+    devolve [] e a interface deixa o campo vazio com aviso gentil
+    e só sugestões com evidência de verdade.
+    """
+    sugestoes = [s for s in (sugestoes or []) if str(s).strip()]
+    oficiais = {normalizar(s) for s in sugestoes}
+    palavras_oficiais = set()
+    for sugestao in sugestoes:
+        palavras_oficiais.update(normalizar(sugestao).split())
+    confiaveis = []
+    for candidato in candidatos or []:
+        if not any(c.isalpha() for c in normalizar(candidato)):
+            continue
+        exato = normalizar(candidato) in oficiais
+        if eh_fragmento_curto(candidato):
+            if exato:
+                confiaveis.append(candidato)
+            continue
+        melhor = max(
+            (similaridade(candidato, sugestao) for sugestao in sugestoes),
+            default=0.0,
+        )
+        if exato or melhor >= 0.78:
+            confiaveis.append(candidato)
+            continue
+        if not estrutura_plausivel_nome(candidato):
+            continue
+        if not sugestoes:
+            # Catálogo indisponível: título/sufixo plausível ainda
+            # ajuda quem fotografou, sem aceitar ruído em minúsculas.
+            confiaveis.append(candidato)
+            continue
+        tem_evidencia = any(
+            _evidencia_sugestao(candidato, sugestao)
+            for sugestao in sugestoes
+        )
+        distintivas = _tokens_distintivos(candidato)
+        palavras_conhecidas = bool(distintivas) and \
+            distintivas <= palavras_oficiais
+        if (melhor >= 0.68 and tem_evidencia) or \
+                (palavras_conhecidas and melhor >= 0.60):
+            confiaveis.append(candidato)
+    return confiaveis

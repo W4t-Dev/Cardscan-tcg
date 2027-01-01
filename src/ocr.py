@@ -32,7 +32,7 @@ import unicodedata
 # parte da marca guardada na sessão e da chave das sugestões: assim, após
 # um deploy, reenviar exatamente a mesma foto relê com o código novo em
 # vez de reaproveitar o resultado produzido pela versão anterior.
-VERSAO_OCR = 13
+VERSAO_OCR = 14
 QUALIDADE_MINIMA = 55
 _MENSAGEM_FOTO_RUIM = (
     "Não consegui ler um nome confiável nessa foto. Tente de novo com a "
@@ -264,6 +264,54 @@ def pontuar_candidato(linha):
     # Acento em palavra isolada de 1 letra costuma ser símbolo mal lido.
     if any(len(p) == 1 and _sem_acento(p) != p for p in palavras):
         pontos -= 10
+    # Ruído de arte/texto da carta pontuava como nome perfeito no
+    # reteste do Mew ex: "ralusartcadg" fez 100, "lelétrans" 98,
+    # "Vocépode Roy" e "SPokento" 97 — vencendo "Mew ex" (69) e
+    # podendo parar a leitura antes das variantes boas. Nome
+    # impresso vem em título/maiúsculas/sufixo; minúsculas de
+    # conteúdo, frase colada e caixa misturada são penalizadas.
+    junto = "".join(normalizadas)
+    if "vocepode" in junto or normalizadas[0] in {
+            "durante", "quando", "voce"}:
+        pontos -= 55
+    if sum(p in {"voce", "pode", "durante", "quando", "este", "esta",
+                 "seu", "sua", "trocar", "banco", "turno"}
+           for p in normalizadas) >= 2:
+        pontos -= 45
+    for palavra in palavras:
+        letras_palavra = [c for c in palavra if c.isalpha()]
+        if len(letras_palavra) >= 3 and letras_palavra[0].isupper() \
+                and letras_palavra[1].isupper() \
+                and any(c.islower() for c in letras_palavra[2:]):
+            pontos -= 50  # "SPokento"
+        if re.search(r"[a-zà-öø-ÿ][A-ZÀ-ÖØ-Þ]", palavra) and not re.match(
+                r"(?:Mc|Mac)[A-Z]", palavra):
+            pontos -= 35
+    conteudo = [
+        (original, normalizada)
+        for original, normalizada in zip(palavras, normalizadas)
+        if normalizada not in _PALAVRAS_CURTAS_OK
+    ]
+    tem_sufixo = any(p in {"ex", "gx", "v", "vmax", "vstar"}
+                     for p in normalizadas)
+    if conteudo and all(
+            original == original.lower() for original, _ in conteudo) \
+            and not tem_sufixo:
+        # Não exclui de vez: fragmento útil ("gico") e nome que o
+        # OCR baixou a caixa ("pikachu") ainda chegam ao catálogo,
+        # que decide pelo casamento. Só não vencem nome em título
+        # nem param a leitura cedo. Palavra longa colada da arte
+        # ("ralusartcadg") cai abaixo do mínimo.
+        pontos -= 24
+        if len(palavras) == 1 and len(normalizadas[0]) >= 10:
+            pontos -= 36
+    elif not tem_sufixo:
+        # "depa Darkrai EX": continua candidato pela correção no
+        # catálogo, mas não vence leitura em título de verdade.
+        pontos -= 16 * sum(
+            1 for original, normalizada in conteudo
+            if original == original.lower() and len(normalizada) >= 3
+        )
     return max(0, min(100, round(pontos)))
 
 
@@ -287,6 +335,52 @@ def _parece_nome(linha):
     return pontuar_candidato(linha) >= QUALIDADE_MINIMA
 
 
+def _eh_ruido_caixa(linha):
+    """Caixa de ruído: minúsculas de conteúdo/frase/caixa misturada.
+
+    Vai para o fim da fila de candidatos (como o fragmento curto):
+    pode até chegar ao catálogo, mas nunca vence nome em título
+    como "Mew ex" — "lelétrans" pontuava 74 contra 69 dele.
+    """
+    palavras = limpar_linha(linha).split()
+    if not palavras:
+        return True
+    normalizadas = [_normalizar(p) for p in palavras]
+    if "vocepode" in "".join(normalizadas):
+        return True
+    if any(re.search(r"[a-zà-öø-ÿ][A-ZÀ-ÖØ-Þ]", p)
+           and not re.match(r"(?:Mc|Mac)[A-Z]", p) for p in palavras):
+        return True
+    conteudo = [
+        (original, normalizada)
+        for original, normalizada in zip(palavras, normalizadas)
+        if normalizada not in _PALAVRAS_CURTAS_OK
+    ]
+    tem_sufixo = any(p in {"ex", "gx", "v", "vmax", "vstar"}
+                     for p in normalizadas)
+    return bool(conteudo) and not tem_sufixo and all(
+        original == original.lower() for original, _ in conteudo)
+
+
+def _extrair_nome_sufixo_colado(linha):
+    """Nome curto com sufixo colado no ruído ("aMewex jog" -> "Mew ex").
+
+    Na foto da página do fichário com o Mew ex, variantes leram
+    "aMewex" e "SseMewEx": o nome estava lá, enterrado em letras da
+    arte/faixa. Extrai "Palavra + ex/gx/vmax/vstar" como candidato
+    extra; o catálogo decide se é carta de verdade.
+    """
+    extras = []
+    for achado in re.finditer(
+            r"([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]{2,})"
+            r"(ex|EX|Ex|gx|GX|Gx|vmax|VMAX|vstar|VSTAR)\b",
+            str(linha or "")):
+        nome = f"{achado.group(1)} {achado.group(2).lower()}"
+        if nome not in extras:
+            extras.append(nome)
+    return extras
+
+
 def candidatos_nome(texto_ocr, limite=4):
     """Melhores candidatos a nome, pontuados e sem lixo.
 
@@ -299,29 +393,33 @@ def candidatos_nome(texto_ocr, limite=4):
     ordem = 0
     for texto in textos:
         for linha in str(texto or "").splitlines():
-            limpa = limpar_linha(linha)
-            if not limpa:
-                continue
-            qualidade = pontuar_candidato(limpa)
-            if qualidade < QUALIDADE_MINIMA:
-                continue
-            chave = _normalizar(limpa)
-            if chave in por_chave:
-                por_chave[chave]["qualidade"] = min(
-                    100, por_chave[chave]["qualidade"] + 3
-                )
-            else:
-                por_chave[chave] = {
-                    "nome": limpa, "qualidade": qualidade, "ordem": ordem,
-                }
-                ordem += 1
-    # Fragmento curto ("TES") vai para o fim da fila mesmo pontuando
-    # alto: ele só pode virar nome se o catálogo confirmar casamento
-    # exato, nunca vencendo uma leitura completa ("Mew ex").
+            for bruta in [linha] + _extrair_nome_sufixo_colado(linha):
+                limpa = limpar_linha(bruta)
+                if not limpa:
+                    continue
+                qualidade = pontuar_candidato(limpa)
+                if qualidade < QUALIDADE_MINIMA:
+                    continue
+                chave = _normalizar(limpa)
+                if chave in por_chave:
+                    por_chave[chave]["qualidade"] = min(
+                        100, por_chave[chave]["qualidade"] + 3
+                    )
+                else:
+                    por_chave[chave] = {
+                        "nome": limpa, "qualidade": qualidade,
+                        "ordem": ordem,
+                    }
+                    ordem += 1
+    # Fragmento curto ("TES") e ruído de caixa ("lelétrans") vão
+    # para o fim da fila mesmo pontuando alto: só viram nome se o
+    # catálogo confirmar, nunca vencendo leitura em título
+    # ("Mew ex").
     ordenados = sorted(
         por_chave.values(),
         key=lambda item: (
             eh_fragmento_curto(item["nome"]),
+            _eh_ruido_caixa(item["nome"]),
             -item["qualidade"], item["ordem"],
         ),
     )
@@ -926,6 +1024,16 @@ def _variantes_carta_endireitada(carta_pil, jogo=None):
             ("carta apertado largo", x_nome + 0.02, 0.76, 0.03, 0.105),
             ("carta apertado baixo", x_nome, 0.72, 0.035, 0.10),
         ]
+        if _normalizar(jogo).startswith("pokemon"):
+            # Nome curto em arte especial ("Mew ex"): o recorte até
+            # 0,72 traz arte/PS junto e o OCR lê o fundo. Recorte
+            # curto, só na região onde o nome curto mora, dá uma
+            # variante limpa sem tirar os recortes que já acertam
+            # Mega Darkrai ex, Radar Tecnológico e Gladion.
+            apertados.extend([
+                ("carta nome curto", 0.20, 0.56, 0.03, 0.105),
+                ("carta nome curto largo", 0.18, 0.62, 0.035, 0.10),
+            ])
         for rotulo, x0, x1, y0, y1 in apertados:
             recorte = bgr[int(altura * y0):int(altura * y1),
                           int(largura * x0):int(largura * x1)]
@@ -1369,10 +1477,12 @@ def ler_nome(conteudo, jogo=None):
 
     def _qualidade_atual():
         candidatos = candidatos_nome(textos, limite=1)
-        if not candidatos or eh_fragmento_curto(candidatos[0]):
-            # Só fragmento curto até aqui ("TES"): leitura ainda não
-            # convence — segue para as outras variantes/idiomas em
-            # vez de parar cedo com lixo pontuando alto.
+        if not candidatos or eh_fragmento_curto(candidatos[0]) \
+                or _eh_ruido_caixa(candidatos[0]):
+            # Só fragmento curto ("TES") ou ruído de caixa
+            # ("ralusartcadg") até aqui: leitura ainda não convence
+            # — segue para as outras variantes/idiomas em vez de
+            # parar cedo com lixo pontuando alto.
             return 0
         return pontuar_candidato(candidatos[0])
 
