@@ -37,19 +37,20 @@ da tela. Pode estar um pouco inclinada, ele endireita.
 ### Reforço com IA de visão (opcional)
 
 Quando a leitura comum não é confiável — arte cheia, dourado, reflexo —
-o app pode pedir ajuda a um modelo de visão do Hugging Face
-(Qwen2.5-VL-7B-Instruct). Isso acontece sozinho uma vez por foto, ou
-tocando em "Ler com IA". A resposta da IA passa pela mesma conferência
-no catálogo: só preenche o nome se casar com carta de verdade; se não
+o app pode pedir ajuda a um modelo de visão da Groq
+(qwen/qwen3.8-27b). Isso acontece sozinho uma vez por foto, ou tocando
+em "Ler com IA". A resposta da IA passa pela mesma conferência no
+catálogo: só preenche o nome se casar com carta de verdade; se não
 casar, vira sugestão para tocar ou aviso honesto. IA não inventa carta
 aqui.
 
-Essa parte é opcional e vem desligada. Para ligar, a chave vai nos
-Secrets do Streamlit Cloud como `HF_TOKEN` — nunca no código. Sendo
-honesto sobre custo: hoje conta gratuita do Hugging Face não inclui
-créditos de inferência, então é preciso comprar créditos ou assinar o
-PRO, que inclui US$ 2 por mês. Sem chave, o app funciona igual, só com
-o leitor comum.
+Essa parte é opcional e vem desligada. Para ligar, a chave gratuita da
+Groq vai nos Secrets do Streamlit Cloud como `GROQ_API_KEY` — nunca no
+código. O plano gratuito tem limite: cerca de 100 leituras por dia
+neste uso. Se bater no limite, o app avisa e segue com o leitor comum.
+Sem chave, funciona igual, só com o leitor comum. Quem já tiver chave
+do Hugging Face (`HF_TOKEN`) também pode usar: ela fica como
+alternativa, e a Groq tem prioridade quando as duas existem.
 
 ### Quanto acerta, medido
 

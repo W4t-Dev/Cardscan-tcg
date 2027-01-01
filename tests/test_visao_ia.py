@@ -1,4 +1,4 @@
-"""Leitura com IA de visão (Hugging Face) — tudo com mock, sem rede.
+"""Leitura com IA de visão (Groq principal, HF alternativa) — mock, sem rede.
 
 Casos: sem chave (app segue como hoje), resposta boa, resposta que não
 casa / sem nome, erro HTTP, timeout e erro de rede. A validação contra
@@ -53,11 +53,32 @@ def test_sem_chave_nao_chama_api_e_nao_quebra():
 
 
 def test_token_vem_de_secrets_ou_ambiente():
+    assert visao_ia.obter_chave_groq({"GROQ_API_KEY": " abc "}, {}) == "abc"
+    assert visao_ia.obter_chave_groq({}, {"GROQ_API_KEY": "xyz"}) == "xyz"
+    assert visao_ia.obter_modelo_groq({}, {}) == "qwen/qwen3.8-27b"
+    assert visao_ia.obter_modelo_groq(
+        {"GROQ_MODEL": "outro/modelo"}, {}) == "outro/modelo"
+    assert visao_ia.obter_modelo_groq(
+        {}, {"GROQ_MODEL": "ambiente/modelo"}) == "ambiente/modelo"
     assert visao_ia.obter_token({"HF_TOKEN": " abc "}, {}) == "abc"
     assert visao_ia.obter_token({}, {"HF_TOKEN": "xyz"}) == "xyz"
     assert visao_ia.obter_token(None, {}) == ""
-    assert visao_ia.obter_modelo({}, {}) == visao_ia.MODELO_PADRAO
+    assert visao_ia.obter_modelo({}, {}) == visao_ia.MODELO_PADRAO_HF
     assert visao_ia.obter_modelo({"HF_MODEL": "Outro/Modelo"}, {}) == "Outro/Modelo"
+
+
+def test_configuracao_groq_tem_prioridade_e_hf_e_alternativa():
+    config = visao_ia.obter_configuracao(
+        {"GROQ_API_KEY": "groq", "HF_TOKEN": "hf"}, {})
+    assert config == {
+        "provedor": "groq", "token": "groq",
+        "modelo": "qwen/qwen3.8-27b",
+    }
+    config = visao_ia.obter_configuracao({"HF_TOKEN": "hf"}, {})
+    assert config["provedor"] == "huggingface"
+    assert config["modelo"] == visao_ia.MODELO_PADRAO_HF
+    config = visao_ia.obter_configuracao(None, {})
+    assert config["provedor"] == "" and config["token"] == ""
 
 
 def test_resposta_boa_le_nome_e_numero():
@@ -77,7 +98,9 @@ def test_resposta_boa_le_nome_e_numero():
     assert capturado["headers"]["Authorization"] == "Bearer token-teste"
     conteudo = capturado["json"]["messages"][0]["content"]
     assert conteudo[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
-    assert capturado["json"]["model"] == visao_ia.MODELO_PADRAO
+    assert capturado["url"] == visao_ia.ENDPOINT_GROQ
+    assert capturado["json"]["model"] == "qwen/qwen3.8-27b"
+    assert resultado["provedor"] == "groq"
 
 
 def test_resposta_sem_nome_vira_sem_leitura():
@@ -105,9 +128,36 @@ def test_erro_http_sem_creditos_mensagem_honesta():
     def post(*args, **kwargs):
         return RespostaFalsa(402, {"error": "no credits"})
 
-    resultado = visao_ia.ler_carta_ia(_foto(), token="t", post=post)
+    resultado = visao_ia.ler_carta_ia(
+        _foto(), token="t", post=post, provedor="huggingface")
     assert resultado["status"] == "erro"
     assert "sem créditos" in resultado["mensagem"]
+
+
+def test_limite_gratuito_groq_429_mensagem_amigavel():
+    def post(*args, **kwargs):
+        return RespostaFalsa(429, {"error": "rate limit"})
+
+    resultado = visao_ia.ler_carta_ia(_foto(), token="t", post=post)
+    assert resultado["status"] == "erro"
+    assert "limite gratuito da Groq" in resultado["mensagem"]
+    assert "scanner comum continua" in resultado["mensagem"]
+
+
+def test_hugging_face_continua_como_alternativa():
+    capturado = {}
+
+    def post(url, headers=None, json=None, timeout=None):
+        capturado.update(url=url, json=json)
+        return _resposta_texto(
+            '{"nome": "Mew ex", "numero_edicao": "152/128", "jogo": "Pokémon"}'
+        )
+
+    resultado = visao_ia.ler_carta_ia(
+        _foto(), token="t", post=post, provedor="huggingface")
+    assert resultado["status"] == "ok"
+    assert capturado["url"] == visao_ia.ENDPOINT_HF
+    assert capturado["json"]["model"] == visao_ia.MODELO_PADRAO_HF
 
 
 def test_timeout_degrada_sem_traceback():

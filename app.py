@@ -36,7 +36,7 @@ try:
 except Exception:
     pass
 
-VERSAO_APP = "1.7.0"
+VERSAO_APP = "1.7.1"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -689,16 +689,29 @@ def _limpar_colecao():
 
 
 def _config_ia():
-    """Token/modelo da IA de visão (secrets ou ambiente), sem expor valor."""
+    """Provedor/token/modelo da IA (secrets ou ambiente), sem expor valor.
+
+    Groq é o provedor principal gratuito; Hugging Face fica como
+    alternativa se só houver HF_TOKEN. Módulo antigo em memória na
+    nuvem (sem obter_configuracao) cai no comportamento anterior.
+    """
     try:
         secrets = st.secrets
     except Exception:
         secrets = None
+    obter_configuracao = getattr(visao_ia, "obter_configuracao", None)
+    if obter_configuracao is not None:
+        config = obter_configuracao(secrets) or {}
+        return (
+            config.get("token") or "",
+            config.get("modelo") or "",
+            config.get("provedor") or "",
+        )
     obter_token = getattr(visao_ia, "obter_token", None)
     obter_modelo = getattr(visao_ia, "obter_modelo", None)
     token = obter_token(secrets) if obter_token else ""
     modelo = obter_modelo(secrets) if obter_modelo else ""
-    return token, modelo
+    return token, modelo, "huggingface" if token else ""
 
 
 def _pedir_leitura_ia(foto_hash):
@@ -713,16 +726,16 @@ def _mostrar_leitura_ia(jogo, conteudo_foto, foto_hash, ocr_confiavel):
     """Reforço por IA de visão, validado no catálogo antes de preencher.
 
     Automático uma vez por foto quando o OCR não preencheu o campo, ou
-    pelo botão "Ler com IA". Sem HF_TOKEN, só um aviso discreto e o app
+    pelo botão "Ler com IA". Sem chave, só um aviso discreto e o app
     segue exatamente como antes. A IA não inventa carta: o campo só é
     preenchido com nome que casa exatamente com o catálogo; sem
     casamento, vira sugestão clicável (com evidência) ou aviso honesto.
     """
-    token, modelo = _config_ia()
+    token, modelo, provedor = _config_ia()
     if not token:
         st.caption(
             "🤖 Leitura com IA não configurada — o scanner comum segue "
-            "funcionando. Para ligar, coloque HF_TOKEN nos Secrets do "
+            "funcionando. Para ligar, coloque GROQ_API_KEY nos Secrets do "
             "Streamlit Cloud (chave opcional, nunca no código)."
         )
         return
@@ -731,8 +744,9 @@ def _mostrar_leitura_ia(jogo, conteudo_foto, foto_hash, ocr_confiavel):
         key=f"ler_com_ia_{foto_hash}",
         on_click=_pedir_leitura_ia,
         args=(foto_hash,),
-        help="Manda a foto para um modelo de visão do Hugging Face e "
-             "confere o nome lido no catálogo antes de preencher.",
+        help="Manda a foto para um modelo de visão (Groq gratuita, ou "
+             "Hugging Face se for a chave configurada) e confere o nome "
+             "lido no catálogo antes de preencher.",
     )
     pedido = st.session_state.get("ia_pedido_hash") == foto_hash
     ja_tentou = st.session_state.get("ia_resultado_hash") == foto_hash
@@ -745,7 +759,13 @@ def _mostrar_leitura_ia(jogo, conteudo_foto, foto_hash, ocr_confiavel):
             }
         else:
             with st.spinner("Lendo a carta com IA de visão..."):
-                resultado = ler(conteudo_foto, token=token, modelo=modelo)
+                try:
+                    resultado = ler(
+                        conteudo_foto, token=token, modelo=modelo,
+                        provedor=provedor,
+                    )
+                except TypeError:  # módulo antigo em memória na nuvem
+                    resultado = ler(conteudo_foto, token=token, modelo=modelo)
         st.session_state["ia_resultado"] = resultado
         st.session_state["ia_resultado_hash"] = foto_hash
         st.session_state.pop("ia_pedido_hash", None)
