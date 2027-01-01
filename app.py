@@ -12,7 +12,7 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src import busca, colecao, cotacao, deck, decks_salvos, imagem, lista_scan, magic, ocr, pokemon, preco_br
+from src import busca, colecao, correcao, cotacao, deck, decks_salvos, imagem, lista_scan, magic, ocr, pokemon, preco_br
 from src import recarregar as _recarregar
 
 # O Streamlit Cloud reexecuta este app.py a cada deploy, mas mantém os
@@ -36,7 +36,7 @@ try:
 except Exception:
     pass
 
-VERSAO_APP = "1.6.2"
+VERSAO_APP = "1.6.3"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -690,14 +690,18 @@ def _limpar_colecao():
 def _sugestoes_ocr(jogo, candidatos):
     """Correção no catálogo; falha de rede só significa sem sugestões.
 
-    Se o jogo selecionado não sugerir nada, tenta o outro: fotografar
-    Pokémon com o seletor em Magic ainda oferece "Mega Darkrai ex" a
-    partir de "Mega Darkrai", e tocar na sugestão preserva o número
-    lido no rodapé.
+    Tenta o jogo do seletor e também o outro: fotografar Pokémon
+    com o seletor em Magic ainda oferece "Mega Darkrai ex" a partir
+    de "Mega Darkrai", e tocar na sugestão preserva o número lido
+    no rodapé. O outro jogo só vence com casamento exato ou
+    similaridade claramente maior — sugestão fraca do jogo errado
+    ("Supporter" -> "Suppress" no Magic, foto real da Gladion's
+    Final Battle) não pode esconder a carta certa do outro jogo.
     """
     if not candidatos:
         return []
     outro = "Pokémon" if jogo == "Magic" else "Magic"
+    conjuntos = []
     for jogo_tentativa in (jogo, outro):
         try:
             # A versão entra explicitamente na chave: sugestões derivadas
@@ -708,9 +712,16 @@ def _sugestoes_ocr(jogo, candidatos):
             )
         except Exception:
             sugestoes = []
-        if sugestoes:
-            return sugestoes
-    return []
+        conjuntos.append(list(sugestoes or []))
+        # Casamento exato no jogo selecionado dispensa o outro jogo.
+        if conjuntos[0] and any(
+                correcao.normalizar(s) == correcao.normalizar(c)
+                for s in conjuntos[0] for c in candidatos):
+            return conjuntos[0]
+    escolher = getattr(correcao, "escolher_conjunto_sugestoes", None)
+    if escolher is not None:
+        return escolher(candidatos, conjuntos)
+    return conjuntos[0] or conjuntos[1]
 
 
 with aba_busca:
@@ -771,6 +782,18 @@ with aba_busca:
             candidatos_ocr = resultado_ocr.get("candidatos") or []
             if candidatos_ocr:
                 sugestoes = _sugestoes_ocr(jogo, candidatos_ocr)
+                # Alternativa que casa exata com carta real vence a
+                # leitura principal genérica (categoria/tipo lido).
+                promover = getattr(
+                    correcao, "promover_candidato_exato", None)
+                if promover is not None:
+                    promovidos = promover(candidatos_ocr, sugestoes)
+                    if promovidos != candidatos_ocr:
+                        candidatos_ocr = promovidos
+                        if relido:
+                            st.session_state["nome_carta"] = (
+                                candidatos_ocr[0]
+                            )
                 st.success(
                     f"Li “{candidatos_ocr[0]}” na foto — confira no campo "
                     "Nome da carta e toque em Buscar."

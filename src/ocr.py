@@ -32,7 +32,7 @@ import unicodedata
 # parte da marca guardada na sessão e da chave das sugestões: assim, após
 # um deploy, reenviar exatamente a mesma foto relê com o código novo em
 # vez de reaproveitar o resultado produzido pela versão anterior.
-VERSAO_OCR = 11
+VERSAO_OCR = 12
 QUALIDADE_MINIMA = 55
 _MENSAGEM_FOTO_RUIM = (
     "Não consegui ler um nome confiável nessa foto. Tente de novo com a "
@@ -119,11 +119,19 @@ def obter_resultado_foto(estado, conteudo, jogo, ler, versao=VERSAO_OCR):
 
 
 # Linhas que nunca são o nome da carta (tipo, estágio, raridade etc.).
+# Carta de treinador traz a categoria na faixa do nome ("Supporter" /
+# "TRAINER" acima de "Gladion's Final Battle", foto real de Igor):
+# sem "supporter" aqui, a categoria pontuava como nome principal e o
+# nome certo caía para "outras leituras".
 _IGNORAR = {
     "basic", "basico", "stage", "estagio", "evolucao", "evolution",
     "pokemon", "trainer", "treinador", "energy", "energia",
+    "supporter", "apoiador", "item", "estadio", "stadium",
+    "ferramenta", "tool", "habilidade", "ability",
+    "poke-body", "poke-power", "pokebody", "pokepower",
     "artifact", "artefato", "creature", "criatura", "instant",
-    "sorcery", "enchantment", "encantamento", "land", "terreno",
+    "instantanea", "sorcery", "feitico", "enchantment",
+    "encantamento", "land", "terreno",
     "planeswalker", "legendary", "lendario", "hp", "ps",
 }
 _PALAVRAS_CURTAS_OK = {
@@ -132,8 +140,24 @@ _PALAVRAS_CURTAS_OK = {
     # Sufixos de cartas Pokémon que fazem parte do nome.
     "ex", "gx", "v", "vmax", "vstar",
 }
-# Rótulos de estágio que o OCR lê colados antes do nome ("BÁSICO Mega ...").
-_PREFIXOS_ESTAGIO = {"basic", "basico", "stage", "estagio"}
+# Rótulos que o OCR lê colados antes do nome ("BÁSICO Mega ...",
+# "Supporter Gladion's Final Battle", "Item Radar Tecnológico"):
+# a categoria vem na mesma faixa, mas não faz parte do nome.
+_PREFIXOS_ESTAGIO = {
+    "basic", "basico", "stage", "estagio",
+    "supporter", "apoiador", "trainer", "treinador",
+    "item", "estadio", "stadium",
+}
+# Categorias de duas palavras ("Ferramenta Pokémon", "Pokémon Tool").
+_PREFIXOS_DUPLAS = {
+    ("ferramenta", "pokemon"), ("pokemon", "tool"),
+    ("poke", "body"), ("poke", "power"),
+}
+# Categoria lida colada depois do nome ("... Final Battle Supporter").
+_SUFIXOS_CATEGORIA = {
+    "supporter", "apoiador", "trainer", "treinador",
+    "item", "estadio", "stadium",
+}
 _VOGAIS = set("aeiou")
 
 
@@ -158,10 +182,17 @@ def limpar_linha(linha):
     texto = re.sub(r"\s+", " ", texto).strip(" .-—–:;,'\"")
     # Número solto no fim costuma ser custo/HP lido junto do nome.
     texto = re.sub(r"\s+\d{1,3}$", "", texto).strip()
-    # "BÁSICO Mega Darkrai ex": o estágio vem antes do nome, não é o nome.
+    # "BÁSICO Mega Darkrai ex": o estágio vem antes do nome, não é o
+    # nome. Idem categoria de treinador colada antes/depois do nome.
     palavras = texto.split()
+    while len(palavras) > 2 and (
+            _normalizar(palavras[0]), _normalizar(palavras[1])
+    ) in _PREFIXOS_DUPLAS:
+        palavras = palavras[2:]
     while len(palavras) > 1 and _normalizar(palavras[0]) in _PREFIXOS_ESTAGIO:
         palavras = palavras[1:]
+    while len(palavras) > 1 and _normalizar(palavras[-1]) in _SUFIXOS_CATEGORIA:
+        palavras = palavras[:-1]
     return " ".join(palavras)
 
 

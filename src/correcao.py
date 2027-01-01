@@ -200,3 +200,69 @@ def ordenar_sugestoes(candidatos, nomes_oficiais, limite=5, minimo=0.52):
         key=lambda item: (-item[0], item[1], item[2].lower()),
     )
     return [nome for _qualidade, _exato_em, nome in ordenados[:limite]]
+
+
+def _forca_conjunto(candidatos, sugestoes):
+    """(tem_exata, melhor_similaridade) de um conjunto de sugestões."""
+    candidatos = list(candidatos or [])
+    sugestoes = [s for s in (sugestoes or []) if str(s).strip()]
+    if not candidatos or not sugestoes:
+        return False, 0.0
+    exata = any(
+        normalizar(sugestao) == normalizar(candidato)
+        for sugestao in sugestoes for candidato in candidatos
+    )
+    melhor = max(
+        similaridade(candidato, sugestao)
+        for sugestao in sugestoes for candidato in candidatos
+    )
+    return exata, melhor
+
+
+def escolher_conjunto_sugestoes(candidatos, conjuntos):
+    """Escolhe entre sugestões de jogos diferentes (foto real 01/01/2027).
+
+    ``conjuntos`` vem em ordem de prioridade: o jogo do seletor
+    primeiro. Fotografar Pokémon com o seletor em Magic gerava
+    sugestões Magic fracas a partir da categoria lida ("Supporter"
+    -> "Suppress", "Finale of...") e o app nunca tentava o outro
+    jogo, onde "Gladion's Final Battle" casava exata. Regra: o
+    outro jogo só vence com casamento exato que o selecionado não
+    tem, ou similaridade claramente maior (margem de 0,15) — em
+    empate/aperto, vale o jogo que a pessoa selecionou.
+    """
+    conjuntos = [list(c or []) for c in (conjuntos or [])]
+    if not conjuntos:
+        return []
+    escolhido = conjuntos[0]
+    exata_escolhido, forca_escolhido = _forca_conjunto(
+        candidatos, escolhido)
+    for conjunto in conjuntos[1:]:
+        if not conjunto:
+            continue
+        exata, forca = _forca_conjunto(candidatos, conjunto)
+        if (exata and not exata_escolhido) or \
+                forca > forca_escolhido + 0.15:
+            escolhido = conjunto
+            exata_escolhido, forca_escolhido = exata, forca
+    return escolhido
+
+
+def promover_candidato_exato(candidatos, sugestoes):
+    """Leitura alternativa que casa exata com carta real vira principal.
+
+    Se a leitura principal já casa exata com alguma sugestão, a
+    ordem do OCR fica. Se só uma alternativa casa ("Gladion's
+    Final Battle" atrás de uma leitura genérica), ela sobe para a
+    frente — é ela que preenche o campo e aparece como lida.
+    """
+    candidatos = list(candidatos or [])
+    if len(candidatos) < 2 or not sugestoes:
+        return candidatos
+    oficiais = {normalizar(s) for s in sugestoes if str(s).strip()}
+    if normalizar(candidatos[0]) in oficiais:
+        return candidatos
+    for indice, candidato in enumerate(candidatos[1:], start=1):
+        if normalizar(candidato) in oficiais:
+            return [candidato] + candidatos[:indice] + candidatos[indice + 1:]
+    return candidatos
