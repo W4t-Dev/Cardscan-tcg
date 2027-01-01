@@ -32,7 +32,7 @@ import unicodedata
 # parte da marca guardada na sessão e da chave das sugestões: assim, após
 # um deploy, reenviar exatamente a mesma foto relê com o código novo em
 # vez de reaproveitar o resultado produzido pela versão anterior.
-VERSAO_OCR = 12
+VERSAO_OCR = 13
 QUALIDADE_MINIMA = 55
 _MENSAGEM_FOTO_RUIM = (
     "Não consegui ler um nome confiável nessa foto. Tente de novo com a "
@@ -267,6 +267,22 @@ def pontuar_candidato(linha):
     return max(0, min(100, round(pontos)))
 
 
+def eh_fragmento_curto(nome):
+    """Leitura de até 3 letras: sigla/fragmento, não nome confiável.
+
+    Foto real do Mew ex 152/128 (01/01/2027): o OCR leu "TES" —
+    três letras maiúsculas pontuam alto em ``pontuar_candidato``
+    (proporção de letras perfeita, palavra única) e o fragmento
+    preencheu o campo Nome da carta. Fragmento curto só vale se
+    casar exatamente com carta real no catálogo (ex.: "Mew"), o
+    que quem decide é a correção em ``src/correcao.py``; aqui ele
+    apenas nunca vence uma leitura de verdade ("Mew ex" tem 5
+    letras e não é fragmento).
+    """
+    letras = [c for c in _normalizar(nome) if c.isalpha()]
+    return 0 < len(letras) <= 3
+
+
 def _parece_nome(linha):
     return pontuar_candidato(linha) >= QUALIDADE_MINIMA
 
@@ -299,8 +315,15 @@ def candidatos_nome(texto_ocr, limite=4):
                     "nome": limpa, "qualidade": qualidade, "ordem": ordem,
                 }
                 ordem += 1
+    # Fragmento curto ("TES") vai para o fim da fila mesmo pontuando
+    # alto: ele só pode virar nome se o catálogo confirmar casamento
+    # exato, nunca vencendo uma leitura completa ("Mew ex").
     ordenados = sorted(
-        por_chave.values(), key=lambda item: (-item["qualidade"], item["ordem"])
+        por_chave.values(),
+        key=lambda item: (
+            eh_fragmento_curto(item["nome"]),
+            -item["qualidade"], item["ordem"],
+        ),
     )
     return [item["nome"] for item in ordenados[:limite]]
 
@@ -1346,7 +1369,12 @@ def ler_nome(conteudo, jogo=None):
 
     def _qualidade_atual():
         candidatos = candidatos_nome(textos, limite=1)
-        return pontuar_candidato(candidatos[0]) if candidatos else 0
+        if not candidatos or eh_fragmento_curto(candidatos[0]):
+            # Só fragmento curto até aqui ("TES"): leitura ainda não
+            # convence — segue para as outras variantes/idiomas em
+            # vez de parar cedo com lixo pontuando alto.
+            return 0
+        return pontuar_candidato(candidatos[0])
 
     def rodar(idioma, so_primeira_fase=False):
         for indice_fase, variantes in enumerate(fases):
@@ -1390,7 +1418,7 @@ def ler_nome(conteudo, jogo=None):
     funcionou = False
     for indice_idioma, idioma in enumerate(idiomas):
         funcionou = rodar(idioma, so_primeira_fase=indice_idioma > 0)
-        if funcionou and candidatos_nome(textos, limite=1):
+        if funcionou and _qualidade_atual() > 0:
             break
         if funcionou and idioma == idiomas[-1]:
             break

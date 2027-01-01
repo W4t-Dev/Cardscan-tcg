@@ -36,7 +36,7 @@ try:
 except Exception:
     pass
 
-VERSAO_APP = "1.6.3"
+VERSAO_APP = "1.6.4"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -787,17 +787,35 @@ with aba_busca:
                 promover = getattr(
                     correcao, "promover_candidato_exato", None)
                 if promover is not None:
-                    promovidos = promover(candidatos_ocr, sugestoes)
-                    if promovidos != candidatos_ocr:
-                        candidatos_ocr = promovidos
-                        if relido:
-                            st.session_state["nome_carta"] = (
-                                candidatos_ocr[0]
-                            )
-                st.success(
-                    f"Li “{candidatos_ocr[0]}” na foto — confira no campo "
-                    "Nome da carta e toque em Buscar."
+                    candidatos_ocr = promover(candidatos_ocr, sugestoes)
+                # Fragmento curto sem casamento exato no catálogo não
+                # preenche o campo (foto do Mew ex leu "TES"): campo
+                # vazio + aviso gentil + sugestões clicáveis.
+                filtrar = getattr(
+                    correcao, "filtrar_candidatos_confiaveis", None)
+                confiaveis = (
+                    filtrar(candidatos_ocr, sugestoes)
+                    if filtrar is not None else candidatos_ocr
                 )
+                if confiaveis:
+                    candidatos_ocr = confiaveis
+                    if relido:
+                        st.session_state["nome_carta"] = candidatos_ocr[0]
+                    st.success(
+                        f"Li “{candidatos_ocr[0]}” na foto — confira no "
+                        "campo Nome da carta e toque em Buscar."
+                    )
+                else:
+                    candidatos_ocr = []
+                    if relido:
+                        st.session_state["nome_carta"] = ""
+                    st.warning(
+                        "Não consegui ler um nome confiável nessa foto. "
+                        "Tente outra foto: mais perto, com a carta "
+                        "ocupando quase toda a tela, sem reflexo e fora "
+                        "do sleeve se possível — ou toque numa sugestão "
+                        "abaixo, ou digite o nome."
+                    )
                 if sugestoes:
                     st.write("**Você quis dizer...?** Toque para buscar:")
                     for sugestao in sugestoes:

@@ -266,3 +266,34 @@ def promover_candidato_exato(candidatos, sugestoes):
         if normalizar(candidato) in oficiais:
             return [candidato] + candidatos[:indice] + candidatos[indice + 1:]
     return candidatos
+
+
+def eh_fragmento_curto(nome):
+    """Até 3 letras no total: sigla/fragmento, não nome confiável.
+
+    Mesma régua de ``ocr.eh_fragmento_curto`` (módulos independentes
+    de propósito, p/ recarregamento na nuvem). "Mew ex" tem 5 letras
+    e passa; "TES" e "Mew" têm 3 e só valem com casamento exato.
+    """
+    letras = [c for c in normalizar(nome) if c.isalpha()]
+    return 0 < len(letras) <= 3
+
+
+def filtrar_candidatos_confiaveis(candidatos, sugestoes):
+    """Quem pode preencher o campo Nome da carta (bug "TES", 01/01/2027).
+
+    Fotografar o Mew ex 152/128 preencheu o campo com "TES":
+    fragmento curto pontua alto no OCR, mas não é nome. Regra:
+    leitura completa sempre pode preencher; fragmento de até 3
+    letras só pode se casar exatamente com carta real sugerida
+    pelo catálogo ("Mew" sim, "TES" não). Se nada passar, devolve
+    [] e a interface deixa o campo vazio com aviso gentil e as
+    sugestões clicáveis, em vez de preencher com lixo.
+    """
+    oficiais = {normalizar(s) for s in (sugestoes or []) if str(s).strip()}
+    return [
+        candidato for candidato in (candidatos or [])
+        if any(c.isalpha() for c in normalizar(candidato))
+        and (not eh_fragmento_curto(candidato)
+             or normalizar(candidato) in oficiais)
+    ]
