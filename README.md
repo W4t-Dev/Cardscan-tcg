@@ -34,6 +34,23 @@ confiável, o app pede outra foto em vez de preencher com lixo.
 Para ler bem: boa luz, sem brilho de sleeve e carta ocupando boa parte
 da tela. Pode estar um pouco inclinada, ele endireita.
 
+### Reforço com IA de visão (opcional)
+
+Quando a leitura comum não é confiável — arte cheia, dourado, reflexo —
+o app pode pedir ajuda a um modelo de visão do Hugging Face
+(Qwen2.5-VL-7B-Instruct). Isso acontece sozinho uma vez por foto, ou
+tocando em "Ler com IA". A resposta da IA passa pela mesma conferência
+no catálogo: só preenche o nome se casar com carta de verdade; se não
+casar, vira sugestão para tocar ou aviso honesto. IA não inventa carta
+aqui.
+
+Essa parte é opcional e vem desligada. Para ligar, a chave vai nos
+Secrets do Streamlit Cloud como `HF_TOKEN` — nunca no código. Sendo
+honesto sobre custo: hoje conta gratuita do Hugging Face não inclui
+créditos de inferência, então é preciso comprar créditos ou assinar o
+PRO, que inclui US$ 2 por mês. Sem chave, o app funciona igual, só com
+o leitor comum.
+
 ### Quanto acerta, medido
 
 Testei com 100 cartas em fotos simuladas, 50 de Magic e 50 de Pokémon,
@@ -120,6 +137,7 @@ uvicorn api.main:app --reload
 
 - [x] Busca por nome nos dois jogos, com preço em reais
 - [x] Identificar pela foto, com OCR e correção pelo catálogo
+- [x] Reforço opcional com IA de visão, validado no catálogo
 - [x] Leitura do número do rodapé e edição exata
 - [x] OpenCV para detectar e endireitar a carta
 - [x] Scan em lote, com lista, total e exportação
@@ -134,8 +152,8 @@ uvicorn api.main:app --reload
 
 ## Tecnologias
 
-Python, Streamlit, FastAPI, SQLite, OpenCV, Tesseract OCR, Docker e
-GitHub Actions.
+Python, Streamlit, FastAPI, SQLite, OpenCV, Tesseract OCR, Hugging Face
+(opcional), Docker e GitHub Actions.
 
 Projeto meu, Igor Costa ([@W4t-Dev](https://github.com/W4t-Dev)). Os
 dados e imagens das cartas são dos donos deles; aqui eu só consulto as

@@ -12,7 +12,7 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src import busca, colecao, correcao, cotacao, deck, decks_salvos, imagem, lista_scan, magic, ocr, pokemon, preco_br
+from src import busca, colecao, correcao, cotacao, deck, decks_salvos, imagem, lista_scan, magic, ocr, pokemon, preco_br, visao_ia
 from src import recarregar as _recarregar
 
 # O Streamlit Cloud reexecuta este app.py a cada deploy, mas mantém os
@@ -29,14 +29,14 @@ try:
             "src.carta", "src.correcao", "src.http", "src.ocr", "src.busca",
             "src.cotacao", "src.imagem", "src.magic", "src.pokemon",
             "src.deck", "src.decks_salvos", "src.lista_scan", "src.colecao",
-            "src.preco_br",
+            "src.preco_br", "src.visao_ia",
         )
         if nome in _sys.modules
     ])
 except Exception:
     pass
 
-VERSAO_APP = "1.6.5"
+VERSAO_APP = "1.7.0"
 # Versão real do módulo carregado (após o reload acima). Se mesmo assim
 # vier um src.ocr antigo sem a constante, o marcador mostra v0 em vez
 # de fingir a versão nova.
@@ -687,6 +687,116 @@ def _limpar_colecao():
     st.session_state["mensagem_colecao_aba"] = ("sucesso", "Coleção limpa.")
 
 
+
+def _config_ia():
+    """Token/modelo da IA de visão (secrets ou ambiente), sem expor valor."""
+    try:
+        secrets = st.secrets
+    except Exception:
+        secrets = None
+    obter_token = getattr(visao_ia, "obter_token", None)
+    obter_modelo = getattr(visao_ia, "obter_modelo", None)
+    token = obter_token(secrets) if obter_token else ""
+    modelo = obter_modelo(secrets) if obter_modelo else ""
+    return token, modelo
+
+
+def _pedir_leitura_ia(foto_hash):
+    """Botão "Ler com IA": pede uma leitura nova desta foto."""
+    st.session_state["ia_pedido_hash"] = foto_hash
+    st.session_state.pop("ia_resultado", None)
+    st.session_state.pop("ia_resultado_hash", None)
+    st.session_state.pop("ia_aplicado_hash", None)
+
+
+def _mostrar_leitura_ia(jogo, conteudo_foto, foto_hash, ocr_confiavel):
+    """Reforço por IA de visão, validado no catálogo antes de preencher.
+
+    Automático uma vez por foto quando o OCR não preencheu o campo, ou
+    pelo botão "Ler com IA". Sem HF_TOKEN, só um aviso discreto e o app
+    segue exatamente como antes. A IA não inventa carta: o campo só é
+    preenchido com nome que casa exatamente com o catálogo; sem
+    casamento, vira sugestão clicável (com evidência) ou aviso honesto.
+    """
+    token, modelo = _config_ia()
+    if not token:
+        st.caption(
+            "🤖 Leitura com IA não configurada — o scanner comum segue "
+            "funcionando. Para ligar, coloque HF_TOKEN nos Secrets do "
+            "Streamlit Cloud (chave opcional, nunca no código)."
+        )
+        return
+    st.button(
+        "🤖 Ler com IA",
+        key=f"ler_com_ia_{foto_hash}",
+        on_click=_pedir_leitura_ia,
+        args=(foto_hash,),
+        help="Manda a foto para um modelo de visão do Hugging Face e "
+             "confere o nome lido no catálogo antes de preencher.",
+    )
+    pedido = st.session_state.get("ia_pedido_hash") == foto_hash
+    ja_tentou = st.session_state.get("ia_resultado_hash") == foto_hash
+    if not ja_tentou and (pedido or not ocr_confiavel):
+        ler = getattr(visao_ia, "ler_carta_ia", None)
+        if ler is None:  # módulo antigo em memória na nuvem
+            resultado = {
+                "status": "erro", "nome": None, "numero_edicao": None,
+                "mensagem": "Leitura com IA indisponível nesta versão do app.",
+            }
+        else:
+            with st.spinner("Lendo a carta com IA de visão..."):
+                resultado = ler(conteudo_foto, token=token, modelo=modelo)
+        st.session_state["ia_resultado"] = resultado
+        st.session_state["ia_resultado_hash"] = foto_hash
+        st.session_state.pop("ia_pedido_hash", None)
+        ja_tentou = True
+    if not ja_tentou:
+        return
+    resultado = st.session_state.get("ia_resultado") or {}
+    if resultado.get("status") != "ok" or not resultado.get("nome"):
+        if resultado.get("mensagem"):
+            st.warning("🤖 " + resultado["mensagem"])
+        return
+    nome_ia = resultado["nome"]
+    sugestoes = _sugestoes_ocr(jogo, [nome_ia])
+    exata = next(
+        (s for s in sugestoes
+         if correcao.normalizar(s) == correcao.normalizar(nome_ia)),
+        None,
+    )
+    if exata:
+        if st.session_state.get("ia_aplicado_hash") != foto_hash:
+            st.session_state["nome_carta"] = exata
+            numero_ia = resultado.get("numero_edicao")
+            parse = getattr(ocr, "parse_numero_edicao", None)
+            if numero_ia and parse and parse(numero_ia, jogo):
+                st.session_state["numero_edicao"] = numero_ia
+            st.session_state["ia_aplicado_hash"] = foto_hash
+        st.success(
+            f"🤖 A IA leu “{exata}” e confirmei no catálogo — confira "
+            "no campo Nome da carta e toque em Buscar."
+        )
+        return
+    if sugestoes:
+        st.warning(
+            f"🤖 A IA leu “{nome_ia}”, mas não confirmei esse nome no "
+            "catálogo. Toque numa sugestão se for a sua carta:"
+        )
+        for sugestao in sugestoes:
+            st.button(
+                sugestao,
+                key=f"sugestao_ia_{jogo}_{sugestao}",
+                on_click=_usar_sugestao,
+                args=(sugestao,),
+            )
+    else:
+        st.warning(
+            f"🤖 A IA leu “{nome_ia}”, mas não achei essa carta no "
+            "catálogo — não vou preencher com nome sem confirmação. "
+            "Confira a foto ou digite o nome."
+        )
+
+
 def _sugestoes_ocr(jogo, candidatos):
     """Correção no catálogo; falha de rede só significa sem sugestões.
 
@@ -780,6 +890,7 @@ with aba_busca:
                     if formatar else ""
                 )
             candidatos_ocr = resultado_ocr.get("candidatos") or []
+            ocr_confiavel = False
             if candidatos_ocr:
                 sugestoes = _sugestoes_ocr(jogo, candidatos_ocr)
                 # Alternativa que casa exata com carta real vence a
@@ -799,6 +910,7 @@ with aba_busca:
                     if filtrar is not None else candidatos_ocr
                 )
                 if confiaveis:
+                    ocr_confiavel = True
                     candidatos_ocr = confiaveis
                     if relido:
                         st.session_state["nome_carta"] = candidatos_ocr[0]
@@ -863,6 +975,9 @@ with aba_busca:
                         st.caption(resultado_ocr["texto"])
                     if resultado_ocr.get("texto_rodape"):
                         st.caption("Rodapé: " + resultado_ocr["texto_rodape"])
+            _mostrar_leitura_ia(
+                jogo, conteudo_foto, foto_hash_atual, ocr_confiavel
+            )
 
     exemplos = ["Sol Ring", "Lightning Bolt", "Counterspell"] if jogo == "Magic" else ["Pikachu", "Charizard", "Gengar"]
     st.caption("Sem ideia do que testar? Toque em um exemplo para buscar direto:")
